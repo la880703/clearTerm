@@ -1,0 +1,47 @@
+#pragma code_page(65001)
+#include <winver.h>
+
+1 ICON "clearterm.ico"
+1 24 "clearterm.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,1,0,0
+ PRODUCTVERSION 0,1,0,0
+ FILEFLAGSMASK 0x3fL
+#ifdef _DEBUG
+ FILEFLAGS 0x1L
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "ClearTerm"
+            VALUE "FileDescription", "ClearTerm"
+            VALUE "FileVersion", "0.1.0.0"
+            VALUE "InternalName", "ClearTerm"
+            VALUE "OriginalFilename", "clearterm.exe"
+            VALUE "ProductName", "ClearTerm"
+            VALUE "ProductVersion", "0.1.0.0"
+        END
+        BLOCK "041204b0"
+        BEGIN
+            VALUE "CompanyName", "ClearTerm"
+            VALUE "FileDescription", "ClearTerm"
+            VALUE "FileVersion", "0.1.0.0"
+            VALUE "InternalName", "ClearTerm"
+            VALUE "OriginalFilename", "clearterm.exe"
+            VALUE "ProductName", "ClearTerm"
+            VALUE "ProductVersion", "0.1.0.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200, 0x0412, 1200
+    END
+END

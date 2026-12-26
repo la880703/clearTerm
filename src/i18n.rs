@@ -242,7 +242,7 @@ pub static EN: Strings = Strings {
     menu_about: "&About ClearTerm...",
 
     about_title: "About ClearTerm",
-    about_body: "ClearTerm 0.1.0\n\nNative Win32 + ConPTY Terminal Emulator\nBuilt for PuTTY-grade responsiveness, accurate VT emulation, and stall-free screen reader accessibility (NVDA, JAWS, Narrator, Sense Reader).\n\nShortcuts:\nCtrl+Shift+T: New Tab\nCtrl+Shift+W: Close Tab\nCtrl+Tab / Alt+1..9: Switch Tab\nCtrl+Shift+C / V: Copy / Paste\nShift+PgUp / PgDn / Home / End: Scrollback\nCtrl+Shift+A: Toggle UIA Dynamic Change Events\nCtrl+,: Settings",
+    about_body: "ClearTerm 0.1.0\nLicense: GNU GPLv3 (GPL-3.0-or-later)\n\nNative Win32 + ConPTY Terminal Emulator\nBuilt for PuTTY-grade responsiveness, accurate VT emulation, and stall-free screen reader accessibility (NVDA, JAWS, Narrator, Sense Reader).\n\nShortcuts:\nCtrl+Shift+T: New Tab\nCtrl+Shift+W: Close Tab\nCtrl+Tab / Alt+1..9: Switch Tab\nCtrl+Shift+C / V: Copy / Paste\nShift+PgUp / PgDn / Home / End: Scrollback\nCtrl+Shift+A: Toggle UIA Dynamic Change Events\nCtrl+,: Settings",
 
     dlg_title: "ClearTerm Settings",
     dlg_default_shell: "&Default Shell:",
@@ -327,7 +327,7 @@ pub static KO: Strings = Strings {
     menu_about: "ClearTerm 정보(&A)...",
 
     about_title: "ClearTerm 정보",
-    about_body: "ClearTerm 0.1.0\n\n네이티브 Win32 + ConPTY 터미널 에뮬레이터\nPuTTY 수준의 빠른 반응성, 정확한 VT 에뮬레이션, 멈춤 없는 스크린 리더 접근성(NVDA, JAWS, 내레이터, 센스리더)을 제공합니다.\n\n주요 단축키:\nCtrl+Shift+T: 새 탭\nCtrl+Shift+W: 현재 탭 닫기\nCtrl+Tab / Alt+1..9: 탭 전환\nCtrl+Shift+C / V: 복사 / 붙여넣기\nShift+PgUp / PgDn / Home / End: 스크롤백 탐색\nCtrl+Shift+A: UIA 동적 변경 이벤트 전환\nCtrl+,: 설정 열기",
+    about_body: "ClearTerm 0.1.0\n라이선스: GNU GPLv3 (GPL-3.0-or-later)\n\n네이티브 Win32 + ConPTY 터미널 에뮬레이터\nPuTTY 수준의 빠른 반응성, 정확한 VT 에뮬레이션, 멈춤 없는 스크린 리더 접근성(NVDA, JAWS, 내레이터, 센스리더)을 제공합니다.\n\n주요 단축키:\nCtrl+Shift+T: 새 탭\nCtrl+Shift+W: 현재 탭 닫기\nCtrl+Tab / Alt+1..9: 탭 전환\nCtrl+Shift+C / V: 복사 / 붙여넣기\nShift+PgUp / PgDn / Home / End: 스크롤백 탐색\nCtrl+Shift+A: UIA 동적 변경 이벤트 전환\nCtrl+,: 설정 열기",
 
     dlg_title: "ClearTerm 설정",
     dlg_default_shell: "기본 셸(&D):",

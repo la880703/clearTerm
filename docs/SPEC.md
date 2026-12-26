@@ -211,5 +211,9 @@ ClearTerm의 접근성 설계는 다음 불변 원칙을 최우선으로 합니�
 
 ### 8.2 자동화 검증 기준
 모든 변경 후 다음 명령으로 회귀 검증을 통과해야 합니다.
-- `cargo test --offline`: VT 에뮬레이션, 한글/전각 UTF-16 정렬, OSC 제목·세미콜론·제목 스택, `Ctrl+Space`/제어 키 인코딩, 실제 ConPTY 입출력 및 종료 코드 감지, UIA 포커스 복귀·행 탐색·이름 비변경, `BurstController`, 화면 크기 제한·중앙 배치, 다국어 로케일 감지 등 22개 단위/통합 테스트.
-- `cargo build --release --offline`: 경고 0건 릴리스 빌드 및 PE 버전 리소스/아이콘 내장 확인.
+- `cargo test --offline`: VT 에뮬레이션, 한글/전각 UTF-16 정렬, OSC 제목·세미콜론·제목 스택, `Ctrl+Space`/제어 키 인코딩, 실제 ConPTY 입출력 및 종료 코드 감지, UIA 포커스 복귀·행 탐색·이름 비변경, `BurstController`, 화면 크기 제한·중앙 배치, 다국어 로케일 감지 등 25개 단위/통합 테스트.
+- `cargo build --release --offline` (또는 `.\scripts\build-release.ps1`): 경고 0건 릴리스 빌드 및 PE 버전 리소스/아이콘 내장 확인.
+
+### 8.3 라이선스 정책
+- **프로젝트 라이선스**: `GNU General Public License v3.0 or later` (`GPL-3.0-or-later`, [LICENSE](../LICENSE)).
+- **의존성 및 툴체인 호환성**: 모든 직접·전이 Rust 크레이트가 `MIT OR Apache-2.0`(빌드 전용 `unicode-ident`는 `(MIT OR Apache-2.0) AND Unicode-3.0`)이며, Windows OS DLL 및 MSVC/Windows SDK 구성 요소는 GPLv3 제1조 System Libraries 예외에 해당합니다([THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md)).

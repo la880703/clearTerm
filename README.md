@@ -92,3 +92,11 @@ cargo test
 # 또는 표준 Cargo 릴리즈 빌드
 cargo build --release
 ```
+
+---
+
+## 라이선스 (License)
+
+- 이 프로젝트는 **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)** 라이선스 하에 배포됩니다. 전문은 [LICENSE](LICENSE)를 참고하세요.
+- 사용된 모든 의존성 크레이트(`MIT OR Apache-2.0`, 빌드 전용 `Unicode-3.0`)와 Rust 표준 라이브러리(`MIT OR Apache-2.0`), Windows/MSVC 시스템 라이브러리 예외에 대한 고지는 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)에 정리되어 있습니다.
+

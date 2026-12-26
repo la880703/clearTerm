@@ -2,6 +2,8 @@
 name = "clearterm"
 version = "0.1.0"
 edition = "2021"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/la880703/clearTerm"
 description = "Ultra-responsive, PuTTY-grade accessible native Windows Terminal Emulator"
 
 [dependencies]

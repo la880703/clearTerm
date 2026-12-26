@@ -199,6 +199,8 @@ ClearTerm의 접근성 설계는 다음 불변 원칙을 최우선으로 합니�
 
 ### 8.1 소스 구조
 - `build.rs`, `res/`: Win32 버전 정보(`clearterm.rc`), 아이콘(`clearterm.ico`), 매니페스트(`clearterm.manifest`) 컴파일 및 링크
+- `installer/clearterm.iss`: Inno Setup 6 기반 x64 설치 스크립트(한국어/영어 자동 지원, 사용자/전체 설치 모드, 선택적 `PATH` 등록·제거, GPLv3 라이선스 및 제3자 고지 포함)
+- `scripts/build-release.ps1`, `scripts/build-installer.ps1`: 로컬 빌드 경로 리매핑 릴리스 빌드 및 설치 프로그램·포터블 ZIP·`SHA256SUMS.txt`·릴리스 노트 일괄 생성 스크립트
 - `src/main.rs`: 진입점, CLI 파싱, 기본 `TERM`/`COLORTERM` 설정, PerMonitorV2 DPI, COM 초기화, 패닉 훅
 - `src/app.rs`: 메인 프레임·탭 바·뷰포트 Win32 메시지 루프, 단축키, IME, 클립보드, 제목/창 크기/중앙 배치 관리
 - `src/pty.rs`: Windows ConPTY 세션, `PeekNamedPipe` 배칭, 종료 감시 스레드

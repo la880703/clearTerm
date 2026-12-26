@@ -79,6 +79,7 @@
 - Windows 10 / 11 (x64)
 - Rust toolchain (`stable-x86_64-pc-windows-msvc`)
 - Visual Studio Build Tools (MSVC 링커 및 Windows SDK `rc.exe`)
+- Inno Setup 6 *(설치 프로그램 빌드 시 필요)*
 
 ### 명령어
 
@@ -88,6 +89,10 @@ cargo test
 
 # 배포용 릴리즈 빌드 (바이너리 내 로컬 빌드 경로 자동 리매핑)
 .\scripts\build-release.ps1
+
+# Windows 설치 프로그램(Inno Setup 6) + 포터블 ZIP + SHA256SUMS 일괄 패키징
+# (결과물은 dist/ 폴더에 생성)
+.\scripts\build-installer.ps1
 
 # 또는 표준 Cargo 릴리즈 빌드
 cargo build --release

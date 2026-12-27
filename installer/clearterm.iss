@@ -20,10 +20,17 @@ AppSupportURL=https://github.com/la880703/clearTerm/issues
 AppUpdatesURL=https://github.com/la880703/clearTerm/releases
 DefaultDirName={autopf}\ClearTerm
 DefaultGroupName=ClearTerm
+DisableDirPage=auto
 DisableProgramGroupPage=auto
+UsePreviousAppDir=yes
+UsePreviousGroup=yes
+UsePreviousTasks=yes
+UsePreviousLanguage=yes
+UsePreviousPrivileges=yes
+DirExistsWarning=auto
 LicenseFile=..\LICENSE
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequiredOverridesAllowed=commandline dialog
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 SetupIconFile=..\res\clearterm.ico
@@ -37,6 +44,7 @@ WizardStyle=modern
 ShowLanguageDialog=auto
 ChangesEnvironment=yes
 CloseApplications=yes
+CloseApplicationsFilter=*.exe
 RestartApplications=no
 VersionInfoVersion={#AppVersion}.0
 VersionInfoProductName=ClearTerm
@@ -52,6 +60,10 @@ korean.AddToPathTask=시스템/사용자 PATH 환경 변수에 ClearTerm 추가 
 english.AddToPathTask=Add ClearTerm to PATH (launch clearterm from Win+R, cmd, or PowerShell)
 korean.LaunchProgram=설치 완료 후 ClearTerm 실행
 english.LaunchProgram=Launch ClearTerm after installation
+korean.UpdateModeHeading=업데이트 모드
+english.UpdateModeHeading=Update Mode
+korean.UpdateModeDetail=기존 ClearTerm %1 설치를 감지했습니다. 기존 설정과 설치 경로를 유지한 채 %2 버전으로 업데이트합니다.
+english.UpdateModeDetail=Existing ClearTerm %1 installation detected. Updating to version %2 while keeping your existing directory and settings.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -72,6 +84,9 @@ Name: "{autodesktop}\ClearTerm"; Filename: "{app}\clearterm.exe"; Tasks: desktop
 Filename: "{app}\clearterm.exe"; Description: "{cm:LaunchProgram}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+const
+  UninstallRegKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F6A2E31-7B4D-4C92-9A5E-31D8C4F20B17}_is1';
+
 function EnvRootKey: Integer;
 begin
   if IsAdminInstallMode then
@@ -86,6 +101,58 @@ begin
     Result := 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
   else
     Result := 'Environment';
+end;
+
+function GetInstalledVersion: string;
+begin
+  Result := '';
+  if not RegQueryStringValue(EnvRootKey, UninstallRegKey, 'DisplayVersion', Result) then
+    Result := '';
+end;
+
+function IsUpgrade: Boolean;
+begin
+  Result := RegKeyExists(EnvRootKey, UninstallRegKey);
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if IsUpgrade then
+  begin
+    if (PageID = wpLicense) or (PageID = wpSelectTasks) then
+      Result := True;
+  end;
+end;
+
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
+  MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: string): string;
+var
+  S, PrevVer: string;
+begin
+  S := '';
+  if IsUpgrade then
+  begin
+    PrevVer := GetInstalledVersion;
+    if PrevVer = '' then
+      PrevVer := '?';
+    S := S + CustomMessage('UpdateModeHeading') + ':' + NewLine +
+      Space + FmtMessage(CustomMessage('UpdateModeDetail'), [PrevVer, '{#AppVersion}']) +
+      NewLine + NewLine;
+  end;
+  if MemoUserInfoInfo <> '' then
+    S := S + MemoUserInfoInfo + NewLine + NewLine;
+  if MemoDirInfo <> '' then
+    S := S + MemoDirInfo + NewLine + NewLine;
+  if MemoTypeInfo <> '' then
+    S := S + MemoTypeInfo + NewLine + NewLine;
+  if MemoComponentsInfo <> '' then
+    S := S + MemoComponentsInfo + NewLine + NewLine;
+  if MemoGroupInfo <> '' then
+    S := S + MemoGroupInfo + NewLine + NewLine;
+  if MemoTasksInfo <> '' then
+    S := S + MemoTasksInfo;
+  Result := S;
 end;
 
 function PathContainsDir(const PathValue, Dir: string): Boolean;

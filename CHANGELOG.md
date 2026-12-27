@@ -9,6 +9,7 @@ All notable changes to **ClearTerm** are documented in this file.
 
 ### 개선 (Changed / Improved)
 - **사용자 홈 디렉터리 기본 시작**: 프로그램 최초 실행, 새 탭 열기(`Ctrl+Shift+T` / 셸별 새 탭 메뉴), 종료된 탭 재시작 시 프로그램 설치 디렉터리가 아닌 **사용자 홈 디렉터리**(`%USERPROFILE%`, 폴백 `%HOMEDRIVE%%HOMEPATH%` → `%HOME%`)를 기본 작업 디렉터리로 시작하도록 개선했습니다.
+- **설치 프로그램 업데이트 모드 지원**: Inno Setup 설치 프로그램이 기존 설치를 감지하면 이전 설치 모드(사용자/전체), 설치 경로, 언어, 추가 작업을 자동 유지하고 불필요한 라이선스·경로·작업 선택 단계를 건너뛰어 바로 업데이트를 진행하도록 개선했습니다(`DisableDirPage=auto`, `UsePrevious*`, 업데이트 모드 요약 표시).
 - **버전 자동 동기화 및 릴리스 관리 체계 정비**:
   - `ClearTerm 정보(About)` 대화상자가 `Cargo.toml`의 패키지 버전(`CARGO_PKG_VERSION`)을 자동 반영하도록 개선했습니다.
   - 프로젝트 전체 변경 이력을 기록하는 `CHANGELOG.md`와 버전별 릴리스 노트(`docs/releases/v<version>.md`) 체계를 도입하고, `scripts/build-installer.ps1`가 해당 버전의 릴리스 노트를 자동 사용하도록 연동했습니다.

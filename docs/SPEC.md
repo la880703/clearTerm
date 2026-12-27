@@ -123,8 +123,9 @@ ClearTerm의 접근성 설계는 다음 불변 원칙을 최우선으로 합니�
 - **화면 가운데 위치 (`center_on_screen`, 기본값: 활성)**:
   - 시작 시 또는 글꼴·크기 설정 변경 시 현재 모니터의 작업 영역(`MONITORINFO.rcWork`, 작업 표시줄 제외) 중앙에 창을 자동 배치합니다.
 
-### 5.2 멀티 탭 및 셸 종료 정책 (`CloseOnExit`)
+### 5.2 멀티 탭, 기본 시작 디렉터리 및 셸 종료 정책 (`CloseOnExit`)
 - 네이티브 Win32 탭 컨트롤(`WC_TABCONTROLW`)로 여러 셸 세션을 단일 창에서 관리합니다.
+- **사용자 홈 디렉터리 기본 시작 (`src/pty.rs`)**: 최초 실행, 새 탭 열기, 종료 탭 재시작 시 `CreateProcessW`의 `lpCurrentDirectory`에 사용자 홈 디렉터리(`USERPROFILE` → `HOMEDRIVE`+`HOMEPATH` → `HOME`)를 전달하여 프로그램 설치 폴더가 아닌 사용자 홈 디렉터리에서 시작합니다.
 - 시작 셸/명령이 종료되었을 때의 동작을 설정으로 제어합니다:
   - `Always` (기본값): 탭을 즉시 닫고, 마지막 탭이면 프로그램도 자동 종료.
   - `OnlyOnCleanExit`: 종료 코드가 `0`일 때만 닫고, 오류 종료 시 출력 확인을 위해 유지.
@@ -200,7 +201,8 @@ ClearTerm의 접근성 설계는 다음 불변 원칙을 최우선으로 합니�
 ### 8.1 소스 구조
 - `build.rs`, `res/`: Win32 버전 정보(`clearterm.rc`), 아이콘(`clearterm.ico`), 매니페스트(`clearterm.manifest`) 컴파일 및 링크
 - `installer/clearterm.iss`: Inno Setup 6 기반 x64 설치 스크립트(한국어/영어 자동 지원, 사용자/전체 설치 모드, 선택적 `PATH` 등록·제거, GPLv3 라이선스 및 제3자 고지 포함)
-- `scripts/build-release.ps1`, `scripts/build-installer.ps1`: 로컬 빌드 경로 리매핑 릴리스 빌드 및 설치 프로그램·포터블 ZIP·`SHA256SUMS.txt`·릴리스 노트 일괄 생성 스크립트
+- `CHANGELOG.md`, `docs/releases/v<version>.md`: 전체 버전 변경 이력 및 버전별 릴리스 노트
+- `scripts/build-release.ps1`, `scripts/build-installer.ps1`: 로컬 빌드 경로 리매핑 릴리스 빌드 및 설치 프로그램·포터블 ZIP·`SHA256SUMS.txt`·버전별 릴리스 노트 일괄 생성 스크립트
 - `src/main.rs`: 진입점, CLI 파싱, 기본 `TERM`/`COLORTERM` 설정, PerMonitorV2 DPI, COM 초기화, 패닉 훅
 - `src/app.rs`: 메인 프레임·탭 바·뷰포트 Win32 메시지 루프, 단축키, IME, 클립보드, 제목/창 크기/중앙 배치 관리
 - `src/pty.rs`: Windows ConPTY 세션, `PeekNamedPipe` 배칭, 종료 감시 스레드

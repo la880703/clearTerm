@@ -7,7 +7,7 @@
 **ClearTerm**은 PuTTY 수준의 초고속 반응성, 강제 음성 간섭 없는 정확한 스크린 리더 접근성(NVDA, JAWS, 내레이터, 센스리더), 그리고 정확한 VT100/VT220/xterm 터미널 에뮬레이션을 목표로 만든 **Windows 네이티브(Rust + Win32 GDI + ConPTY + Bounded UIA) 멀티 탭 터미널 에뮬레이터**입니다.
 
 - 로컬 셸(`powershell.exe`, `pwsh.exe`, `cmd.exe`, `wsl.exe`) 및 OS 내장 `ssh.exe` 등 외부 CLI 클라이언트를 빠르고 안정적으로 호스팅하는 데 집중하며, 자체 SSH/Telnet/Serial 클라이언트는 포함하지 않습니다.
-- 상세한 아키텍처와 기능 규격은 [기획·설계 문서 (docs/SPEC.md)](docs/SPEC.md)에서 확인할 수 있습니다.
+- 상세한 아키텍처와 기능 규격은 [기획·설계 문서 (docs/SPEC.md)](docs/SPEC.md), 전체 버전 변경 이력은 [CHANGELOG.md](CHANGELOG.md)에서 확인할 수 있습니다.
 
 ---
 

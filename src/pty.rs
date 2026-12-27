@@ -1,4 +1,6 @@
 use std::ffi::c_void;
+use std::os::windows::ffi::OsStrExt;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
@@ -26,6 +28,33 @@ use crate::terminal::{Terminal, ViewportSnapshot, VtProcessor};
 
 pub const WM_APP_PTY_UPDATE: u32 = 0x8000 + 101;
 pub const WM_APP_PTY_EXIT: u32 = 0x8000 + 102;
+
+/// Resolve the user's home directory (`USERPROFILE`, falling back to `HOMEDRIVE`+`HOMEPATH`, then `HOME`)
+/// so new terminal sessions and tabs always start in the user's home folder instead of the program directory.
+pub fn resolve_user_home_dir() -> Option<PathBuf> {
+    if let Some(up) = std::env::var_os("USERPROFILE") {
+        let p = PathBuf::from(up);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    if let (Some(drive), Some(path)) = (std::env::var_os("HOMEDRIVE"), std::env::var_os("HOMEPATH"))
+    {
+        let mut combined = drive;
+        combined.push(path);
+        let p = PathBuf::from(combined);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        let p = PathBuf::from(home);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    None
+}
 
 /// Sendable wrapper for Win32 HANDLE
 struct SendHandle(HANDLE);
@@ -177,6 +206,16 @@ impl PtySession {
                     .encode_utf16()
                     .chain(std::iter::once(0))
                     .collect();
+                let cwd_utf16: Option<Vec<u16>> = resolve_user_home_dir().map(|dir| {
+                    dir.as_os_str()
+                        .encode_wide()
+                        .chain(std::iter::once(0))
+                        .collect()
+                });
+                let lp_current_dir = match &cwd_utf16 {
+                    Some(buf) => PCWSTR(buf.as_ptr()),
+                    None => PCWSTR::null(),
+                };
 
                 let res = CreateProcessW(
                     PCWSTR::null(),
@@ -186,7 +225,7 @@ impl PtySession {
                     false,
                     EXTENDED_STARTUPINFO_PRESENT,
                     None,
-                    PCWSTR::null(),
+                    lp_current_dir,
                     &si.StartupInfo,
                     &mut pi,
                 );
@@ -691,5 +730,54 @@ mod tests {
         assert!(CloseOnExit::OnlyOnCleanExit.should_close(Some(0)));
         assert!(!CloseOnExit::OnlyOnCleanExit.should_close(Some(7)));
         assert!(!CloseOnExit::Never.should_close(Some(0)));
+    }
+
+    #[test]
+    fn test_conpty_starts_in_user_home_directory() {
+        let home = resolve_user_home_dir().expect("User home directory must resolve on Windows");
+        let expected = home.to_string_lossy().to_ascii_lowercase();
+
+        let mut pty = PtySession::spawn(
+            3,
+            "cmd.exe /c cd",
+            "Command Prompt",
+            120,
+            24,
+            100,
+            HWND::default(),
+        )
+        .expect("ConPTY spawn failed");
+
+        let start = Instant::now();
+        let mut matched = false;
+        while start.elapsed() < Duration::from_secs(5) {
+            let snap = pty.snapshot();
+            if snap
+                .row_strings
+                .iter()
+                .any(|l| l.trim().to_ascii_lowercase() == expected)
+            {
+                matched = true;
+                break;
+            }
+            if pty.is_exited() {
+                let snap_final = pty.snapshot();
+                if snap_final
+                    .row_strings
+                    .iter()
+                    .any(|l| l.trim().to_ascii_lowercase() == expected)
+                {
+                    matched = true;
+                }
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        pty.shutdown();
+        assert!(
+            matched,
+            "Expected ConPTY initial working directory to be user home '{}'",
+            home.display()
+        );
     }
 }

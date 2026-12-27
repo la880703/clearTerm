@@ -158,7 +158,7 @@ pub fn encode_key(vk: u16, mods: Modifiers, modes: &TerminalModes) -> Option<Vec
         }
     }
 
-    // Alt + alphanumeric (Meta key)
+    // Alt + alphanumeric / symbol (Meta key -> ESC + char, matching PuTTY / xterm)
     if mods.alt && !mods.ctrl {
         if (b'A' as u16..=b'Z' as u16).contains(&vk) {
             let ch = if mods.shift {
@@ -169,7 +169,42 @@ pub fn encode_key(vk: u16, mods: Modifiers, modes: &TerminalModes) -> Option<Vec
             return Some(vec![0x1b, ch]);
         }
         if (b'0' as u16..=b'9' as u16).contains(&vk) {
-            return Some(vec![0x1b, vk as u8]);
+            let ch = if mods.shift {
+                match vk as u8 {
+                    b'0' => b')',
+                    b'1' => b'!',
+                    b'2' => b'@',
+                    b'3' => b'#',
+                    b'4' => b'$',
+                    b'5' => b'%',
+                    b'6' => b'^',
+                    b'7' => b'&',
+                    b'8' => b'*',
+                    b'9' => b'(',
+                    other => other,
+                }
+            } else {
+                vk as u8
+            };
+            return Some(vec![0x1b, ch]);
+        }
+        let oem_pair = match vk {
+            0xBA => Some((b';', b':')),   // VK_OEM_1
+            0xBB => Some((b'=', b'+')),   // VK_OEM_PLUS
+            0xBC => Some((b',', b'<')),   // VK_OEM_COMMA
+            0xBD => Some((b'-', b'_')),   // VK_OEM_MINUS
+            0xBE => Some((b'.', b'>')),   // VK_OEM_PERIOD
+            0xBF => Some((b'/', b'?')),   // VK_OEM_2
+            0xC0 => Some((b'`', b'~')),   // VK_OEM_3
+            0xDB => Some((b'[', b'{')),   // VK_OEM_4  (Alt+[ / Alt+{)
+            0xDC => Some((b'\\', b'|')),  // VK_OEM_5
+            0xDD => Some((b']', b'}')),   // VK_OEM_6  (Alt+] / Alt+})
+            0xDE => Some((b'\'', b'"')),  // VK_OEM_7
+            _ => None,
+        };
+        if let Some((normal, shifted)) = oem_pair {
+            let ch = if mods.shift { shifted } else { normal };
+            return Some(vec![0x1b, ch]);
         }
     }
 
@@ -285,5 +320,33 @@ mod tests {
         assert!(!inner.contains("\x1b[201~"));
         assert!(!inner.contains("\x1b[200~"));
         assert_eq!(inner, "hello\rrm -rf /world");
+    }
+
+    #[test]
+    fn test_alt_brackets_and_symbols_encode_meta_escape() {
+        let modes = TerminalModes::default();
+        let alt = Modifiers {
+            shift: false,
+            alt: true,
+            ctrl: false,
+        };
+        let alt_shift = Modifiers {
+            shift: true,
+            alt: true,
+            ctrl: false,
+        };
+
+        // Alt+[ and Alt+] -> ESC [ and ESC ]
+        assert_eq!(encode_key(0xDB, alt, &modes), Some(vec![0x1b, b'[']));
+        assert_eq!(encode_key(0xDD, alt, &modes), Some(vec![0x1b, b']']));
+        // Alt+{ and Alt+} (Alt+Shift+[ / ]) -> ESC { and ESC }
+        assert_eq!(encode_key(0xDB, alt_shift, &modes), Some(vec![0x1b, b'{']));
+        assert_eq!(encode_key(0xDD, alt_shift, &modes), Some(vec![0x1b, b'}']));
+        // Other useful shell/Emacs/tmux Meta keys: Alt+., Alt+<, Alt+>, Alt+/, Alt+!
+        assert_eq!(encode_key(0xBE, alt, &modes), Some(vec![0x1b, b'.']));
+        assert_eq!(encode_key(0xBC, alt_shift, &modes), Some(vec![0x1b, b'<']));
+        assert_eq!(encode_key(0xBE, alt_shift, &modes), Some(vec![0x1b, b'>']));
+        assert_eq!(encode_key(0xBF, alt, &modes), Some(vec![0x1b, b'/']));
+        assert_eq!(encode_key(b'1' as u16, alt_shift, &modes), Some(vec![0x1b, b'!']));
     }
 }

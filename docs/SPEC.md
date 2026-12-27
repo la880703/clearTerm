@@ -64,7 +64,7 @@ ClearTerm은 Rust + 순수 Win32 API(GDI + ConPTY + UI Automation)로 구성된 
 - `CSI 22;0|2t` / `CSI 23;0|2t` 제목 스택(push/pop, 최대 32단계)을 지원해 Vim·tmux 등 전체 화면 앱 종료 시 이전 셸 제목으로 자동 복원됩니다.
 
 ### 3.3 키보드 입력 인코딩 (`src/input.rs`, `src/app.rs`)
-- `DECCKM(?1)` 애플리케이션 커서 키, 수정자 조합(`Shift`/`Alt`/`Ctrl`), `F1`–`F12`, `Shift+Tab`(`ESC [ Z`), `Alt+키`(Meta ESC 접두)를 xterm/PuTTY 규격대로 전송합니다.
+- `DECCKM(?1)` 애플리케이션 커서 키, 수정자 조합(`Shift`/`Alt`/`Ctrl`), `F1`–`F12`, `Shift+Tab`(`ESC [ Z`), `Alt+영문자/숫자/기호`(Meta `ESC <문자>` — `Alt+[`, `Alt+]`, `Alt+{`, `Alt+}`, `Alt+.`, `Alt+<`, `Alt+>`, `Alt+/`, `Alt+Shift+0..9` 등)를 xterm/PuTTY 규격대로 전송합니다.
 - **제어 문자 조합의 PuTTY/xterm 호환성**:
   - `Ctrl+Space`, `Ctrl+@`, `Ctrl+2` → 단일 `0x00`(NUL) 전송
   - `Ctrl+[` → `0x1b`, `Ctrl+\` → `0x1c`, `Ctrl+]` → `0x1d`
@@ -215,7 +215,7 @@ ClearTerm의 접근성 설계는 다음 불변 원칙을 최우선으로 합니�
 
 ### 8.2 자동화 검증 기준
 모든 변경 후 다음 명령으로 회귀 검증을 통과해야 합니다.
-- `cargo test --offline`: VT 에뮬레이션, 한글/전각 UTF-16 정렬, OSC 제목·세미콜론·제목 스택, `Ctrl+Space`/제어 키 인코딩, 실제 ConPTY 입출력 및 종료 코드 감지, UIA 포커스 복귀·행 탐색·이름 비변경, `BurstController`, 화면 크기 제한·중앙 배치, 다국어 로케일 감지 등 25개 단위/통합 테스트.
+- `cargo test --offline`: VT 에뮬레이션, 한글/전각 UTF-16 정렬, OSC 제목·세미콜론·제목 스택, `Ctrl+Space`·`Alt+[/]`/제어 키 인코딩, 실제 ConPTY 입출력·홈 디렉터리 시작·종료 코드 감지, UIA 포커스 복귀·행 탐색·이름 비변경·Enter 프롬프트 낭독 억제, `BurstController`, 화면 크기 제한·중앙 배치, 다국어 로케일 감지 등 27개 단위/통합 테스트.
 - `cargo build --release --offline` (또는 `.\scripts\build-release.ps1`): 경고 0건 릴리스 빌드 및 PE 버전 리소스/아이콘 내장 확인.
 
 ### 8.3 라이선스 정책

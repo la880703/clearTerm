@@ -5,6 +5,18 @@ All notable changes to **ClearTerm** are documented in this file.
 
 ---
 
+## [0.1.2] - 2026-12-27
+
+### 수정 및 개선 (Fixed / Improved)
+- **`Alt+[`, `Alt+]` 및 모든 `Alt+기호` Meta 키 전송 수정**:
+  - 기존에 영문자·숫자만 처리하던 `Alt` 키 인코더를 확장하여 `Alt+[`(`ESC [`), `Alt+]`(`ESC ]`), `Alt+{`/`Alt+}`(`ESC {`/`ESC }`)를 비롯한 모든 표준 OEM 기호 키(`Alt+.`, `Alt+,`, `Alt+<`, `Alt+>`, `Alt+/`, `Alt+?`, `Alt+;`, `Alt+:`, `Alt+'`, `Alt+"`, `Alt+-`, `Alt+_`, `Alt+=`, `Alt++`, `Alt+\`, `Alt+|`, ``Alt+` ``, `Alt+~`)와 `Alt+Shift+0..9`(`!`–`)`)를 PuTTY/xterm 규격(`ESC <문자>`)으로 정확히 전송하도록 수정했습니다.
+  - 페어링된 `WM_SYSCHAR`를 깔끔하게 소비해 Windows 오류 비프음 없이 동작합니다.
+
+### 테스트 (Tests)
+- `Alt+[`, `Alt+]`, `Alt+{`, `Alt+}`, `Alt+.`, `Alt+<`, `Alt+>`, `Alt+/`, `Alt+!` Meta 시퀀스 단위 테스트(`test_alt_brackets_and_symbols_encode_meta_escape`)를 추가했습니다(총 27개 테스트).
+
+---
+
 ## [0.1.1] - 2026-12-27
 
 ### 개선 (Changed / Improved)

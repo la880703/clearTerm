@@ -6,7 +6,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$cargoToml = Get-Content -Raw -Path (Join-Path $repoRoot 'Cargo.toml')
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$cargoToml = [System.IO.File]::ReadAllText((Join-Path $repoRoot 'Cargo.toml'), $utf8NoBom)
 if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
     $version = $Matches[1]
 } else {
@@ -85,14 +86,14 @@ $sumLines = foreach ($a in $artifacts) {
     "$hash  $(Split-Path -Leaf $a)"
 }
 $sumPath = Join-Path $distDir 'SHA256SUMS.txt'
-$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($sumPath, (($sumLines -join "`n") + "`n"), $utf8NoBom)
 
 # Prepare version-specific release notes from docs/releases/v<version>.md (fallback: CHANGELOG.md)
+# Read explicitly as UTF-8 so Windows PowerShell 5.1 never mis-decodes UTF-8 Korean text as CP949.
 $versionNoteSrc = Join-Path $repoRoot "docs\releases\v$version.md"
 $notesPath = Join-Path $distDir "RELEASE_NOTES_v$version.md"
 if (Test-Path $versionNoteSrc) {
-    $noteBody = Get-Content -Raw -Path $versionNoteSrc
+    $noteBody = [System.IO.File]::ReadAllText($versionNoteSrc, $utf8NoBom)
     [System.IO.File]::WriteAllText($notesPath, ($noteBody.Replace("`r`n", "`n")), $utf8NoBom)
 } else {
     $fallback = "# ClearTerm v$version`n`nSee CHANGELOG.md for full details.`n"

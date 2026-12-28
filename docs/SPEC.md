@@ -51,7 +51,7 @@ ClearTerm은 Rust + 순수 Win32 API(GDI + ConPTY + UI Automation)로 구성된 
 
 ### 3.1 VT/ANSI 에뮬레이션 (`src/terminal/`)
 - Alacritty의 `vte` 상태 머신(Paul Williams VT500 규격) 기반 파서.
-- **색상**: 16색, xterm 256색, 24-bit TrueColor(RGB), 굵게/기울임/밑줄/반전/흐림 속성.
+- **색상**: 16색, xterm 256색, 24-bit TrueColor(RGB), 굵게/기울임/밑줄/반전/흐림 속성. 기본 `ClassicDark` 테마는 `0m` 일반 전경(선명한 고대비 원색), `1m` Bold/밝은 색(밝은 파스텔 톤), `40m`–`47m` 배경(짙은 원색 유지)을 분리 적용해 가독성과 구분도를 높였습니다.
 - **화면 제어**: 대체 화면 버퍼(`?1049`), 스크롤 영역(`DECSTBM`), 보류 줄바꿈(`DECAWM/xenl`), 삽입/삭제(`ICH`/`DCH`/`IL`/`DL`), DEC 특수 그래픽 박스 문자, Synchronized Output(`?2026`), Bracketed Paste(`?2004`), SGR(`?1006`)/X10 마우스 프로토콜, 포커스 이벤트(`?1004`).
 - **유니코드 및 한글**: `unicode-width` 기반 전각(2셀) 문자 처리, 결합 문자, Windows 한글 IME 조합창 위치의 실시간 커서 추적(`ImmSetCompositionWindow`).
 - **기본 터미널 환경 변수**: 프로세스 시작 시 `TERM`과 `COLORTERM`이 미설정된 경우 각각 `xterm-256color`, `truecolor`를 기본 설정하여 Windows `ssh.exe` 및 원격 셸(`.bashrc`, `.zshrc`)이 256색·TrueColor·OSC 창 제목 신호를 자동 활성화하도록 합니다.
@@ -215,7 +215,7 @@ ClearTerm의 접근성 설계는 다음 불변 원칙을 최우선으로 합니�
 
 ### 8.2 자동화 검증 기준
 모든 변경 후 다음 명령으로 회귀 검증을 통과해야 합니다.
-- `cargo test --offline`: VT 에뮬레이션, 한글/전각 UTF-16 정렬, OSC 제목·세미콜론·제목 스택, `Ctrl+Space`·`Alt+[/]`/제어 키 인코딩, 실제 ConPTY 입출력·홈 디렉터리 시작·종료 코드 감지, UIA 포커스 복귀·행 탐색·이름 비변경·Enter 프롬프트 낭독 억제, `BurstController`, 화면 크기 제한·중앙 배치, 다국어 로케일 감지 등 27개 단위/통합 테스트.
+- `cargo test --offline`: VT 에뮬레이션, `ClassicDark` 전경/배경/Bold 색상 분리, 한글/전각 UTF-16 정렬, OSC 제목·세미콜론·제목 스택, `Ctrl+Space`·`Alt+[/]`/제어 키 인코딩, 실제 ConPTY 입출력·홈 디렉터리 시작·종료 코드 감지, UIA 포커스 복귀·행 탐색·이름 비변경·Enter 프롬프트 낭독 억제, `BurstController`, 화면 크기 제한·중앙 배치, 다국어 로케일 감지 등 28개 단위/통합 테스트.
 - `cargo build --release --offline` (또는 `.\scripts\build-release.ps1`): 경고 0건 릴리스 빌드 및 PE 버전 리소스/아이콘 내장 확인.
 
 ### 8.3 라이선스 정책

@@ -5,6 +5,19 @@ All notable changes to **ClearTerm** are documented in this file.
 
 ---
 
+## [0.1.3] - 2026-12-28
+
+### 개선 (Changed / Improved)
+- **`ClassicDark` 기본 어두운 테마 16색 시인성 대폭 개선**:
+  - **일반 전경색(`0m`, `31m`–`37m`)**: 검정 배경(`#000000`)에서 선명한 원색 느낌과 높은 명암비를 확보하도록 전경 전용 팔레트(`ansi_fg_override`)를 적용했습니다(Red `#E04040`, Green `#40E040`, Yellow `#E0E000`, Blue `#4A74FF`, Magenta `#E040E0`, Cyan `#40E0E0`, White/기본 전경 `#E0E0E0`).
+  - **Bold / 밝은 색(`1m`, `90m`–`97m`)**: 일반 원색 전경과 뚜렷하게 구분되는 더 밝은 파스텔 톤으로 재조정했습니다(Gray `#909090`, Bright Red `#FF8080`, Bright Green `#80FF80`, Bright Yellow `#FFFF80`, Bright Blue `#8CB4FF`, Bright Magenta `#FF80FF`, Bright Cyan `#80FFFF`, Bright White `#FFFFFF`).
+  - **배경색(`40m`–`47m`)**: 기존 짙은 원색을 그대로 유지해 컬러 배경 위 텍스트 대비가 떨어지지 않도록 분리 처리했습니다.
+
+### 테스트 (Tests)
+- `ClassicDark` 테마의 일반 전경·Bold 파스텔·배경색 분리를 검증하는 단위 테스트(`test_classic_dark_vivid_fg_pastel_bold_and_classic_bg`)를 추가했습니다(총 28개 테스트).
+
+---
+
 ## [0.1.2] - 2026-12-27
 
 ### 수정 및 개선 (Fixed / Improved)

@@ -457,7 +457,7 @@ impl GdiRenderer {
             other => other,
         };
 
-        let mut fg_rgb = self.palette.resolve(eff_fg);
+        let mut fg_rgb = self.palette.resolve_fg(eff_fg);
         let mut bg_rgb = self.palette.resolve(bg);
 
         if flags.contains(CellFlags::DIM) {

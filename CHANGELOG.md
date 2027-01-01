@@ -5,6 +5,40 @@ All notable changes to **ClearTerm** are documented in this file.
 
 ---
 
+## [0.1.4] - 2027-01-01
+
+### 안정성 및 버그 수정 (Fixed / Stability)
+- **UIA `ITextRangeProvider` COM 다운캐스트 안전성 강화 (`src/uia.rs`)**:
+  - 내부 전용 COM 마커 인터페이스(`IClearTermTextRangeMarker`)를 도입하여 `Compare`, `CompareEndpoints`, `MoveEndpointByRange`에서 외부 또는 마샬링된 프록시 `ITextRangeProvider`가 전달되더라도 정의되지 않은 동작(UB) 없이 안전하게 처리(`Compare` → `FALSE`, 엔드포인트 연산 → `E_INVALIDARG`)하도록 수정했습니다.
+- **고해상도(High-DPI) 및 멀티 모니터 스케일링 완성 (`src/app.rs`, `src/settings_dlg.rs`)**:
+  - 탭 표시줄 높이와 탭 글꼴을 현재 창 DPI에 맞춰 동적 스케일링하고, 창 외곽 크기 계산을 `AdjustWindowRectExForDpi` 기반으로 전환했습니다.
+  - `WM_DPICHANGED` 수신 시 DPI·탭 글꼴·창 크기를 정확히 갱신하며, 설정 대화상자(`ClearTermSettingsDlg`) 역시 부모 창 DPI에 맞춰 컨트롤 크기·간격과 `Segoe UI` 글꼴을 비례 스케일링하고 닫힐 때 글꼴 핸들을 깔끔히 해제합니다.
+- **마우스 드래그 캡처 해제 및 한글/전각 더블클릭 단어 선택 보강 (`src/app.rs`)**:
+  - `WM_CAPTURECHANGED`를 처리해 드래그 도중 Alt+Tab·팝업 등으로 마우스 캡처를 잃어도 선택 상태가 고착되지 않도록 수정했습니다.
+  - 더블클릭 단어 선택이 전각 한글/CJK 문자와 `WIDE_CHAR_SPACER` 연속 셀을 정확히 인식해 앞/뒤 절반 어디를 클릭해도 단어 전체와 전각 끝 열이 깔끔하게 선택됩니다.
+- **ConPTY 하위 프로세스 트리 정리 및 백그라운드 스레드 잠금 안정성 보강 (`src/pty.rs`)**:
+  - 각 ConPTY 세션에 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Win32 Job Object를 연결해 탭 종료·프로그램 종료 시 손자 프로세스(`ssh`, `python`, `node` 등)까지 고아 프로세스 없이 일괄 종료되도록 개선했습니다.
+  - PTY 읽기/종료 감시 스레드의 락 획득을 poison-safe로 전환하고, 명시적 `shutdown()` 이후 중복 `WM_APP_PTY_EXIT` 메시지가 전송되지 않도록 방지했습니다.
+- **VT 응답 큐 상한, 스크롤백 즉시 반영, 설정 파일 원자적 저장 (`src/terminal/grid.rs`, `src/terminal/parser.rs`, `src/config.rs`, `src/app.rs`)**:
+  - 원격 출력의 DSR/DA 쿼리 폭주에 대비해 `pending_responses` 큐를 최대 64개로 제한했습니다.
+  - 설정 대화상자에서 `scrollback_lines`를 변경하면 실행 중인 모든 탭에 즉시 반영(초과 히스토리 정리 포함)됩니다.
+  - `config.ini` 저장 시 임시 파일 기록 후 `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`로 원자적 교체하여 비정상 종료 시 설정 파일 손상을 방지합니다.
+
+### 성능 및 리소스 최적화 (Performance / Resource)
+- **유휴 상태 CPU 깨어남 제거 및 무할당 접근성 변경 감지 (`src/terminal/snapshot.rs`, `src/tab.rs`, `src/app.rs`)**:
+  - 상시 40ms 주기로 깨어나던 `TIMER_A11Y_SYNC`를 PTY 출력 발생 시에만 켜지고 안정화 후 자동 해제(`KillTimer`)되는 온디맨드 타이머로 전환해 유휴 CPU 웨이크업을 `0회/초`로 줄였습니다.
+  - 실제 사용하지 않던 문자열 할당(`compute_speech_delta`) 대신 무할당 `compute_change_summary`를 사용하고, 쓰로틀 보류 중 텍스트 변경 이벤트가 누락되지 않도록 보강했습니다.
+- **GDI 렌더링 프레임당 핸들·힙 할당 제거 (`src/renderer.rs`)**:
+  - 밑줄·취소선·행 우측/하단 여백·비블록/비포커스 커서 테두리를 `ExtTextOutW(ETO_OPAQUE)` 기반 무핸들 채우기(`fill_solid_rect`)로 전환해 `paint()` 내 `CreateSolidBrush`/`DeleteObject` 호출을 완전히 제거했습니다.
+  - UTF-16 실행 버퍼(`utf16_run`, `dx_run`)를 렌더러 내부에서 재사용해 프레임당 힙 할당을 제거했습니다.
+- **단일 탭 제목 갱신 (`src/app.rs`)**:
+  - PTY 출력 수신 시 전체 탭을 순회하던 `refresh_tab_titles()` 대신 출력이 발생한 해당 탭만 갱신하는 `refresh_single_tab_title()`을 호출하도록 최적화했습니다.
+
+### 테스트 (Tests)
+- 외부 COM `ITextRangeProvider` 거부(`test_uia_range_rejects_foreign_com_range_safely`), VT 응답 큐 상한·실시간 스크롤백 축소(`test_pending_responses_capped_and_live_scrollback_trim`), 설정 원자적 저장·재로딩(`test_config_atomic_save_and_reload`), 한글 전각/스페이서 더블클릭 단어 선택 및 DPI 스케일링(`test_double_click_word_selection_handles_wide_hangul_and_spacers`) 단위 테스트 4건을 추가했습니다(총 32개 테스트).
+
+---
+
 ## [0.1.3] - 2026-12-28
 
 ### 개선 (Changed / Improved)

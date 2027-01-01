@@ -145,6 +145,8 @@ impl Row {
     }
 }
 
+pub const MAX_PENDING_RESPONSES: usize = 64;
+
 pub struct Terminal {
     pub rows: usize,
     pub cols: usize,
@@ -924,8 +926,22 @@ impl Terminal {
         self.mark_dirty();
     }
 
+    pub fn push_response(&mut self, data: Vec<u8>) {
+        if self.pending_responses.len() < MAX_PENDING_RESPONSES {
+            self.pending_responses.push(data);
+        }
+    }
+
     pub fn take_responses(&mut self) -> Vec<Vec<u8>> {
         std::mem::take(&mut self.pending_responses)
+    }
+
+    pub fn set_max_scrollback(&mut self, max_scrollback: usize) {
+        self.max_scrollback = max_scrollback;
+        while self.scrollback.len() > self.max_scrollback {
+            self.scrollback.pop_front();
+        }
+        self.mark_dirty();
     }
 
     /// Return visible rows for a given scrollback offset (0 = live bottom).

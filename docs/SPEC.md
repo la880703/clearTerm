@@ -26,9 +26,10 @@ ClearTerm은 Rust + 순수 Win32 API(GDI + ConPTY + UI Automation)로 구성된 
 - **PTY 읽기 / VT 파싱 전용 스레드 (`src/pty.rs`)**:
   - Windows ConPTY(`CreatePseudoConsole`, `STARTF_USESTDHANDLES`) 출력을 별도 스레드에서 읽고 VT 상태 머신으로 처리합니다.
   - `PeekNamedPipe` 기반 동적 배칭으로 대화형 키 입력에는 `<1ms` 즉시 반응하고, 대량 출력 폭주 시에는 프레임 갱신 알림을 최대 60fps로 제한하여 UI 입력(`Ctrl+C`, 탭 전환)이 지연되지 않습니다.
-- **프로세스 종료 감시 스레드 (`src/pty.rs`)**:
+- **프로세스 트리 정리 및 종료 감시 (`src/pty.rs`)**:
+  - 각 ConPTY 세션에 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` Win32 Job Object를 연결하여 탭이나 앱 종료 시 하위 손자 프로세스까지 고아 프로세스 없이 일괄 정리합니다.
   - ConPTY 특성상 셸 종료 후에도 `conhost.exe`가 출력 파이프를 열어 두는 문제를 해결하기 위해, 복제된 프로세스 핸들에 `WaitForSingleObject`와 `GetExitCodeProcess`를 대기하는 전용 감시 스레드를 둡니다.
-  - 셸 종료 시 잔여 출력을 플러시(60ms)한 뒤 `ClosePseudoConsole`를 호출하고 `WM_APP_PTY_EXIT` 메시지로 종료 코드와 함께 UI에 즉시 통지합니다.
+  - 셸 종료 시 잔여 출력을 플러시(60ms)한 뒤 `ClosePseudoConsole`를 호출하고 `WM_APP_PTY_EXIT` 메시지로 종료 코드와 함께 UI에 즉시 통지합니다(명시적 `shutdown()` 이후에는 중복 통지 차단).
 - **불변 뷰포트 스냅샷 (`Arc<ViewportSnapshot>`, `src/terminal/snapshot.rs`)**:
   - UI 렌더링과 UIA 쿼리는 PTY 락을 잡지 않고 불변 `Arc<ViewportSnapshot>`만 원자적으로 참조합니다.
   - 단일 스냅샷이 화면 셀, UTF-16 문서 버퍼, `col_to_utf16` / `utf16_to_cell` 양방향 인덱스, `caret_utf16`, 창 제목, 터미널 모드를 모두 포함하여 렌더링·캐럿·UIA 간 불일치를 구조적으로 차단합니다.
@@ -39,7 +40,8 @@ ClearTerm은 Rust + 순수 Win32 API(GDI + ConPTY + UI Automation)로 구성된 
   - 뷰포트의 클라이언트 좌표 `y = 0`이 항상 터미널 0번 행(맨 윗줄)과 1:1 일치하여 맨 윗줄 클리핑이나 오프셋 어긋남이 발생하지 않습니다.
 - **깜빡임 없는 PuTTY 방식 직접 페인팅**:
   - `WM_ERASEBKGND`를 소비(`1` 반환)하고 `ScrollWindowEx`를 사용하지 않습니다.
-  - 모든 행을 `ExtTextOutW(ETO_OPAQUE | ETO_CLIPPED)`와 셀 단위 `lpDx` 간격 배열로 직접 그려, 한글/CJK 전각 문자가 섞인 줄도 픽셀 단위로 정확하게 정렬됩니다.
+  - 모든 행을 `ExtTextOutW(ETO_OPAQUE | ETO_CLIPPED)`와 재사용 `lpDx` 간격 배열로 직접 그려, 한글/CJK 전각 문자가 섞인 줄도 픽셀 단위로 정확하게 정렬됩니다.
+  - 밑줄·취소선·여백·커서 오버레이 역시 `ExtTextOutW(ETO_OPAQUE)` 무핸들 채우기로 처리해 프레임당 GDI 브러시 생성/파괴 및 힙 할당을 제거합니다.
 
 ### 2.3 UI 스레드 재진입 안전성 및 오류 복구 (`src/main.rs`, `src/app.rs`)
 - `WndProc`의 모든 상태 접근은 `RefCell::try_borrow` / `try_borrow_mut`를 사용하고, 포커스 이동(`WM_APP_FOCUS_VIEWPORT`), 창 닫기(`WM_CLOSE`), 모달 다이얼로그(`WM_APP_OPEN_SETTINGS`, `WM_APP_SHOW_ABOUT`) 및 UIA 이벤트 발송은 상태 차용 밖에서 비동기(`PostMessageW`) 또는 스코프 해제 후 수행합니다.
@@ -215,7 +217,7 @@ ClearTerm의 접근성 설계는 다음 불변 원칙을 최우선으로 합니�
 
 ### 8.2 자동화 검증 기준
 모든 변경 후 다음 명령으로 회귀 검증을 통과해야 합니다.
-- `cargo test --offline`: VT 에뮬레이션, `ClassicDark` 전경/배경/Bold 색상 분리, 한글/전각 UTF-16 정렬, OSC 제목·세미콜론·제목 스택, `Ctrl+Space`·`Alt+[/]`/제어 키 인코딩, 실제 ConPTY 입출력·홈 디렉터리 시작·종료 코드 감지, UIA 포커스 복귀·행 탐색·이름 비변경·Enter 프롬프트 낭독 억제, `BurstController`, 화면 크기 제한·중앙 배치, 다국어 로케일 감지 등 28개 단위/통합 테스트.
+- `cargo test --offline`: VT 에뮬레이션, 응답 큐 상한·실시간 스크롤백 축소, `ClassicDark` 전경/배경/Bold 색상 분리, 한글/전각 UTF-16 정렬 및 더블클릭 단어 선택, OSC 제목·세미콜론·제목 스택, `Ctrl+Space`·`Alt+[/]`/제어 키 인코딩, 실제 ConPTY 입출력·홈 디렉터리 시작·종료 코드 감지, UIA 포커스 복귀·행 탐색·이름 비변경·Enter 프롬프트 낭독 억제·외부 COM 범위 거부, `BurstController`, 화면 크기 제한·중앙 배치·DPI 스케일링, 설정 원자적 저장, 다국어 로케일 감지 등 32개 단위/통합 테스트.
 - `cargo build --release --offline` (또는 `.\scripts\build-release.ps1`): 경고 0건 릴리스 빌드 및 PE 버전 리소스/아이콘 내장 확인.
 
 ### 8.3 라이선스 정책

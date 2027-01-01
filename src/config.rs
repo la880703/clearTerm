@@ -1,5 +1,11 @@
 use std::fs;
-use std::path::PathBuf;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
+use windows::core::PCWSTR;
+use windows::Win32::Storage::FileSystem::{
+    MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+};
 
 use crate::i18n::{self, LanguageSetting};
 
@@ -226,11 +232,15 @@ impl AppConfig {
     }
 
     pub fn load() -> Self {
-        let mut cfg = Self::default();
         let Some(path) = Self::config_path() else {
-            return cfg;
+            return Self::default();
         };
-        let Ok(content) = fs::read_to_string(&path) else {
+        Self::load_from(&path)
+    }
+
+    pub fn load_from(path: &Path) -> Self {
+        let mut cfg = Self::default();
+        let Ok(content) = fs::read_to_string(path) else {
             return cfg;
         };
         for raw_line in content.lines() {
@@ -285,6 +295,10 @@ impl AppConfig {
         let Some(path) = Self::config_path() else {
             return Ok(());
         };
+        self.save_to(&path)
+    }
+
+    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -321,6 +335,73 @@ impl AppConfig {
             self.initial_cols,
             self.initial_rows,
         );
-        fs::write(path, body)
+        atomic_write_text(path, &body)
+    }
+}
+
+fn atomic_write_text(path: &Path, body: &str) -> std::io::Result<()> {
+    let mut tmp_name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| std::ffi::OsString::from("config.ini"));
+    tmp_name.push(format!(".tmp.{}", std::process::id()));
+    let tmp_path = path.with_file_name(tmp_name);
+
+    fs::write(&tmp_path, body)?;
+
+    let src_w: Vec<u16> = tmp_path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let dst_w: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let moved = unsafe {
+        MoveFileExW(
+            PCWSTR(src_w.as_ptr()),
+            PCWSTR(dst_w.as_ptr()),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if let Err(err) = moved {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(std::io::Error::from_raw_os_error(err.code().0));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_config_atomic_save_and_reload() {
+        let dir = std::env::temp_dir().join(format!("clearterm_cfg_test_{}", std::process::id()));
+        let path = dir.join("config.ini");
+        let mut cfg = AppConfig::default();
+        cfg.font_size = 15;
+        cfg.scrollback_lines = 12345;
+        cfg.initial_cols = 100;
+        cfg.initial_rows = 30;
+        cfg.limit_screen_size = false;
+        cfg.save_to(&path).expect("initial atomic save");
+
+        // Overwrite atomically with updated values
+        cfg.font_size = 18;
+        cfg.scrollback_lines = 4321;
+        cfg.save_to(&path).expect("overwrite atomic save");
+
+        let loaded = AppConfig::load_from(&path);
+        assert_eq!(loaded.font_size, 18);
+        assert_eq!(loaded.scrollback_lines, 4321);
+        assert_eq!(loaded.initial_cols, 100);
+        assert_eq!(loaded.initial_rows, 30);
+        assert!(!loaded.limit_screen_size);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

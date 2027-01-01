@@ -7,8 +7,10 @@ use windows::Win32::Foundation::{
     GlobalFree, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, EndPaint, GetMonitorInfoW, GetStockObject, InvalidateRect, MonitorFromWindow,
-    DEFAULT_GUI_FONT, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
+    BeginPaint, CreateFontW, DeleteObject, EndPaint, GetMonitorInfoW, GetStockObject,
+    InvalidateRect, MonitorFromWindow, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET,
+    DEFAULT_GUI_FONT, DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, HFONT, HGDIOBJ, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
 };
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
@@ -27,7 +29,7 @@ use windows::Win32::UI::Controls::{
     TCM_DELETEITEM, TCM_GETCURSEL, TCM_INSERTITEMW, TCM_SETCURSEL, TCM_SETITEMW, TCN_SELCHANGE,
     TCS_FOCUSNEVER, TCS_TABS, WC_TABCONTROLW,
 };
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::Input::Ime::{
     ImmGetContext, ImmReleaseContext, ImmSetCompositionWindow, CFS_POINT, COMPOSITIONFORM,
 };
@@ -44,7 +46,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HICON, HMENU, IDC_IBEAM,
     IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MB_ICONINFORMATION, MB_OK, MF_POPUP, MF_SEPARATOR,
     MF_STRING, MINMAXINFO, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_SHOW, WA_INACTIVE,
-    WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND,
     WM_GETMINMAXINFO, WM_GETOBJECT, WM_IME_COMPOSITION, WM_IME_STARTCOMPOSITION,
     WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_NOTIFY, WM_PAINT, WM_RBUTTONDOWN, WM_SETFOCUS, WM_SETFONT, WM_SIZE,
@@ -59,8 +62,9 @@ use crate::pty::{WM_APP_PTY_EXIT, WM_APP_PTY_UPDATE};
 use crate::renderer::{CellSelection, GdiRenderer};
 use crate::settings_dlg::show_settings_dialog;
 use crate::tab::TabSession;
+use crate::terminal::cell::Cell;
 use crate::terminal::grid::MouseMode;
-use crate::terminal::snapshot::compute_speech_delta;
+use crate::terminal::snapshot::{compute_change_summary, ViewportSnapshot};
 use crate::uia::{
     disconnect_provider, raise_focus_changed, raise_name_changed, raise_selection_changed,
     raise_text_changed, TerminalUiaProvider, UiaSharedState,
@@ -91,7 +95,7 @@ const IDM_ABOUT: usize = 1401;
 
 const TIMER_A11Y_SYNC: usize = 1;
 const TIMER_VISUAL_BELL: usize = 2;
-const TAB_BAR_HEIGHT: i32 = 28;
+const BASE_TAB_BAR_HEIGHT: i32 = 28;
 const IDC_TAB_BAR: isize = 5001;
 
 const WM_APP_FOCUS_VIEWPORT: u32 = 0x8000 + 201;
@@ -106,6 +110,8 @@ struct AppState {
     main_hwnd: HWND,
     tab_hwnd: HWND,
     viewport_hwnd: HWND,
+    dpi: u32,
+    tab_font: HFONT,
     config: AppConfig,
     renderer: GdiRenderer,
     tabs: Vec<TabSession>,
@@ -120,7 +126,20 @@ struct AppState {
     high_surrogate: Option<u16>,
     last_window_title: String,
     last_a11y_flush: Instant,
+    a11y_timer_active: bool,
+    a11y_text_pending: bool,
     last_nav_input_at: Option<Instant>,
+}
+
+impl Drop for AppState {
+    fn drop(&mut self) {
+        if !self.tab_font.is_invalid() && self.tab_font.0 != std::ptr::null_mut() {
+            unsafe {
+                let _ = DeleteObject(HGDIOBJ(self.tab_font.0));
+            }
+            self.tab_font = HFONT::default();
+        }
+    }
 }
 
 const ENTER_NEWLINE_SUPPRESS_MS: u64 = 160;
@@ -156,8 +175,54 @@ impl AppState {
         )
     }
 
+    fn tab_bar_height(&self) -> i32 {
+        scaled_px(BASE_TAB_BAR_HEIGHT, self.dpi)
+    }
+
+    fn arm_a11y_timer(&mut self) {
+        if !self.a11y_timer_active {
+            unsafe {
+                SetTimer(self.main_hwnd, TIMER_A11Y_SYNC, 40, None);
+            }
+            self.a11y_timer_active = true;
+        }
+    }
+
+    fn disarm_a11y_timer(&mut self) {
+        if self.a11y_timer_active {
+            unsafe {
+                let _ = KillTimer(self.main_hwnd, TIMER_A11Y_SYNC);
+            }
+            self.a11y_timer_active = false;
+        }
+    }
+
+    fn rebuild_tab_font(&mut self) {
+        let new_font = create_ui_font(self.dpi);
+        let apply_obj = if !new_font.is_invalid() && new_font.0 != std::ptr::null_mut() {
+            HGDIOBJ(new_font.0)
+        } else {
+            unsafe { GetStockObject(DEFAULT_GUI_FONT) }
+        };
+        unsafe {
+            SendMessageW(self.tab_hwnd, WM_SETFONT, WPARAM(apply_obj.0 as usize), LPARAM(1));
+        }
+        let old = std::mem::replace(&mut self.tab_font, new_font);
+        if !old.is_invalid() && old.0 != std::ptr::null_mut() {
+            unsafe {
+                let _ = DeleteObject(HGDIOBJ(old.0));
+            }
+        }
+    }
+
     fn outer_window_size_for_grid(&self, cols: u16, rows: u16) -> (i32, i32) {
-        outer_size_for_cells(cols, rows, self.renderer.cell_w, self.renderer.cell_h)
+        outer_size_for_cells(
+            cols,
+            rows,
+            self.renderer.cell_w,
+            self.renderer.cell_h,
+            self.dpi,
+        )
     }
 
     fn resize_and_position_main_window(&self, center: bool) {
@@ -230,37 +295,44 @@ impl AppState {
         }
     }
 
-    fn refresh_tab_titles(&mut self) {
+    fn refresh_single_tab_title(&mut self, idx: usize, snap: &ViewportSnapshot) {
+        let Some(tab) = self.tabs.get_mut(idx) else {
+            return;
+        };
         let s = i18n::tr();
-        for (i, tab) in self.tabs.iter_mut().enumerate() {
-            let snap = tab.snapshot();
-            let base = tab.title(&snap);
-            let label = if tab.pty.is_exited() {
-                match tab.pty.exit_code() {
-                    Some(code) => format!("{}: [{} ({})] {}", i + 1, s.tab_exited_tag, code, base),
-                    None => format!("{}: [{}] {}", i + 1, s.tab_exited_tag, base),
-                }
-            } else {
-                format!("{}: {}", i + 1, base)
-            };
-            if tab.last_tab_label == label {
-                continue;
+        let base = tab.title(snap);
+        let label = if tab.pty.is_exited() {
+            match tab.pty.exit_code() {
+                Some(code) => format!("{}: [{} ({})] {}", idx + 1, s.tab_exited_tag, code, base),
+                None => format!("{}: [{}] {}", idx + 1, s.tab_exited_tag, base),
             }
-            tab.last_tab_label = label.clone();
-            let mut wtitle = to_wide(&label);
-            let item = TCITEMW {
-                mask: TCIF_TEXT,
-                pszText: windows::core::PWSTR(wtitle.as_mut_ptr()),
-                ..Default::default()
-            };
-            unsafe {
-                SendMessageW(
-                    self.tab_hwnd,
-                    TCM_SETITEMW,
-                    WPARAM(i),
-                    LPARAM(&item as *const TCITEMW as isize),
-                );
-            }
+        } else {
+            format!("{}: {}", idx + 1, base)
+        };
+        if tab.last_tab_label == label {
+            return;
+        }
+        tab.last_tab_label = label.clone();
+        let mut wtitle = to_wide(&label);
+        let item = TCITEMW {
+            mask: TCIF_TEXT,
+            pszText: windows::core::PWSTR(wtitle.as_mut_ptr()),
+            ..Default::default()
+        };
+        unsafe {
+            SendMessageW(
+                self.tab_hwnd,
+                TCM_SETITEMW,
+                WPARAM(idx),
+                LPARAM(&item as *const TCITEMW as isize),
+            );
+        }
+    }
+
+    fn refresh_tab_titles(&mut self) {
+        for i in 0..self.tabs.len() {
+            let snap = self.tabs[i].snapshot();
+            self.refresh_single_tab_title(i, &snap);
         }
     }
 
@@ -415,14 +487,15 @@ impl AppState {
     }
 
     fn layout_children(&mut self) {
+        let tab_h = self.tab_bar_height();
         let mut rc = RECT::default();
         unsafe {
             let _ = GetClientRect(self.main_hwnd, &mut rc);
             let w = (rc.right - rc.left).max(1);
             let h = (rc.bottom - rc.top).max(1);
-            let _ = MoveWindow(self.tab_hwnd, 0, 0, w, TAB_BAR_HEIGHT, true);
-            let vp_h = (h - TAB_BAR_HEIGHT).max(1);
-            let _ = MoveWindow(self.viewport_hwnd, 0, TAB_BAR_HEIGHT, w, vp_h, true);
+            let _ = MoveWindow(self.tab_hwnd, 0, 0, w, tab_h, true);
+            let vp_h = (h - tab_h).max(1);
+            let _ = MoveWindow(self.viewport_hwnd, 0, tab_h, w, vp_h, true);
         }
         let (cols, rows) = self.viewport_grid_size();
         for tab in &self.tabs {
@@ -490,12 +563,15 @@ impl AppState {
         self.tabs[pos].pty.clear_notify_flag();
         let snap = self.tabs[pos].snapshot();
 
-        // Always keep tab bar titles synced (including empty title resets and background tabs)
-        self.refresh_tab_titles();
+        // Keep the updated tab's title synced without scanning all other tabs
+        self.refresh_single_tab_title(pos, &snap);
 
         if pos != self.active_tab {
             return None;
         }
+
+        // Arm the on-demand 40ms accessibility sync timer only while active tab has PTY output
+        self.arm_a11y_timer();
 
         // Bell handling
         if snap.bell_count != self.tabs[pos].last_bell_count {
@@ -547,26 +623,31 @@ impl AppState {
         }
     }
 
-    /// Periodic 40ms accessibility sync tick:
+    /// On-demand 40ms accessibility sync tick (auto-disarms when idle -> 0 idle CPU wakeups/sec):
     /// Coalesces standard UIA TextChanged / TextSelectionChanged events and protects screen readers
     /// against massive output floods. Never force-pushes unsolicited speech notifications.
     fn collect_a11y_events(&mut self) -> Option<(IRawElementProviderSimple, bool, bool)> {
         let recent_nav = self.has_recent_nav_input();
         let Some(tab) = self.tabs.get_mut(self.active_tab) else {
+            self.disarm_a11y_timer();
             return None;
         };
         let snap = tab.snapshot();
         let prev = Arc::clone(&tab.last_announced_snapshot);
         let bytes = tab.pty.bytes_received();
 
-        let delta = compute_speech_delta(&prev, &snap, None);
+        let delta = compute_change_summary(&prev, &snap);
         let is_burst = tab.burst.observe(bytes, delta.scrolled_lines);
         let burst_settled = tab.burst.take_burst_settled();
+        let burst_active = tab.burst.is_active();
 
         if delta.text_changed || delta.cursor_moved {
             self.uia_state
                 .update_snapshot(Arc::clone(&snap), tab.selection);
             tab.last_announced_snapshot = Arc::clone(&snap);
+        }
+        if delta.text_changed || burst_settled {
+            self.a11y_text_pending = true;
         }
 
         let mut fire_text_changed = false;
@@ -576,13 +657,15 @@ impl AppState {
             AccessibilityMode::StandardUia => {
                 if burst_settled {
                     fire_text_changed = true;
+                    self.a11y_text_pending = false;
                     self.last_a11y_flush = Instant::now();
                 } else if !is_burst {
-                    if delta.text_changed
+                    if self.a11y_text_pending
                         && Instant::now().duration_since(self.last_a11y_flush)
                             >= Duration::from_millis(60)
                     {
                         fire_text_changed = true;
+                        self.a11y_text_pending = false;
                         self.last_a11y_flush = Instant::now();
                     }
                     if delta.cursor_moved && recent_nav {
@@ -591,11 +674,22 @@ impl AppState {
                 }
             }
             AccessibilityMode::ReviewOnly => {
+                self.a11y_text_pending = false;
                 // Only caret/selection movement events for keyboard navigation; no automatic TextChanged events
                 if !is_burst && delta.cursor_moved && recent_nav {
                     fire_sel_changed = true;
                 }
             }
+        }
+
+        // Disarm timer once burst has settled and no pending UIA text change remains
+        if !self.a11y_text_pending
+            && !burst_active
+            && !delta.text_changed
+            && !delta.cursor_moved
+            && !burst_settled
+        {
+            self.disarm_a11y_timer();
         }
 
         if fire_text_changed || fire_sel_changed {
@@ -636,13 +730,14 @@ impl AppState {
     }
 
     fn apply_font_change(&mut self) {
-        let dpi = unsafe { GetDpiForWindow(self.main_hwnd) };
+        self.dpi = unsafe { GetDpiForWindow(self.main_hwnd) }.max(96);
         self.renderer.set_font(
             self.viewport_hwnd,
             &self.config.font_family,
             self.config.font_size,
-            dpi,
+            self.dpi,
         );
+        self.rebuild_tab_font();
         self.uia_state
             .update_metrics(self.renderer.cell_w, self.renderer.cell_h);
         if self.caret_created {
@@ -660,6 +755,7 @@ impl AppState {
     fn apply_saved_settings(&mut self, new_cfg: AppConfig) {
         let font_changed = new_cfg.font_family != self.config.font_family
             || new_cfg.font_size != self.config.font_size;
+        let scrollback_changed = new_cfg.scrollback_lines != self.config.scrollback_lines;
         let geom_changed = new_cfg.limit_screen_size != self.config.limit_screen_size
             || new_cfg.initial_cols != self.config.initial_cols
             || new_cfg.initial_rows != self.config.initial_rows
@@ -668,6 +764,12 @@ impl AppState {
         let new_lang = new_cfg.language.resolve();
         self.config = new_cfg;
         let _ = self.config.save();
+        if scrollback_changed {
+            let max_sb = self.config.scrollback_lines;
+            for tab in &self.tabs {
+                tab.pty.set_max_scrollback(max_sb);
+            }
+        }
         if new_lang != old_lang {
             i18n::set_active_language(new_lang);
             unsafe {
@@ -842,12 +944,12 @@ pub fn run(initial_command: Option<String>) -> windows::core::Result<()> {
         i18n::set_active_language(config.language.resolve());
         let menu = build_main_menu();
 
-        // Estimate initial window size cleanly
+        // Estimate initial window size cleanly (refined immediately after DPI & font metrics)
         let mut init_rc = RECT {
             left: 0,
             top: 0,
             right: (config.initial_cols as i32) * 9,
-            bottom: (config.initial_rows as i32) * 18 + TAB_BAR_HEIGHT,
+            bottom: (config.initial_rows as i32) * 18 + BASE_TAB_BAR_HEIGHT,
         };
         let _ = AdjustWindowRectEx(&mut init_rc, WS_OVERLAPPEDWINDOW, true, Default::default());
 
@@ -867,6 +969,9 @@ pub fn run(initial_command: Option<String>) -> windows::core::Result<()> {
         )?;
         let _ = SetMenu(main_hwnd, menu);
 
+        let dpi = GetDpiForWindow(main_hwnd).max(96);
+        let init_tab_h = scaled_px(BASE_TAB_BAR_HEIGHT, dpi);
+
         let tab_hwnd = CreateWindowExW(
             Default::default(),
             WC_TABCONTROLW,
@@ -878,14 +983,19 @@ pub fn run(initial_command: Option<String>) -> windows::core::Result<()> {
             0,
             0,
             100,
-            TAB_BAR_HEIGHT,
+            init_tab_h,
             main_hwnd,
             HMENU(IDC_TAB_BAR as *mut _),
             hinst,
             None,
         )?;
-        let gui_font = GetStockObject(DEFAULT_GUI_FONT);
-        SendMessageW(tab_hwnd, WM_SETFONT, WPARAM(gui_font.0 as usize), LPARAM(1));
+        let tab_font = create_ui_font(dpi);
+        let tab_font_obj = if !tab_font.is_invalid() && tab_font.0 != std::ptr::null_mut() {
+            HGDIOBJ(tab_font.0)
+        } else {
+            GetStockObject(DEFAULT_GUI_FONT)
+        };
+        SendMessageW(tab_hwnd, WM_SETFONT, WPARAM(tab_font_obj.0 as usize), LPARAM(1));
 
         let vp_title = to_wide(i18n::tr().terminal_default_name);
         let viewport_hwnd = CreateWindowExW(
@@ -894,7 +1004,7 @@ pub fn run(initial_command: Option<String>) -> windows::core::Result<()> {
             PCWSTR(vp_title.as_ptr()),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS,
             0,
-            TAB_BAR_HEIGHT,
+            init_tab_h,
             100,
             100,
             main_hwnd,
@@ -903,7 +1013,6 @@ pub fn run(initial_command: Option<String>) -> windows::core::Result<()> {
             None,
         )?;
 
-        let dpi = GetDpiForWindow(main_hwnd);
         let renderer = GdiRenderer::new(
             viewport_hwnd,
             &config.font_family,
@@ -915,12 +1024,13 @@ pub fn run(initial_command: Option<String>) -> windows::core::Result<()> {
         let uia_provider: IRawElementProviderSimple =
             TerminalUiaProvider::new(Arc::clone(&uia_state)).into();
 
-        // Recalculate exact outer window dimensions from real font metrics & center if enabled
+        // Recalculate exact outer window dimensions from real DPI + font metrics & center if enabled
         let (win_w, win_h) = outer_size_for_cells(
             config.initial_cols,
             config.initial_rows,
             renderer.cell_w,
             renderer.cell_h,
+            dpi,
         );
         if config.center_on_screen {
             let (win_x, win_y) = centered_window_origin(main_hwnd, win_w, win_h);
@@ -944,6 +1054,8 @@ pub fn run(initial_command: Option<String>) -> windows::core::Result<()> {
                 main_hwnd,
                 tab_hwnd,
                 viewport_hwnd,
+                dpi,
+                tab_font,
                 config,
                 renderer,
                 tabs: Vec::new(),
@@ -958,6 +1070,8 @@ pub fn run(initial_command: Option<String>) -> windows::core::Result<()> {
                 high_surrogate: None,
                 last_window_title: "ClearTerm".to_string(),
                 last_a11y_flush: Instant::now(),
+                a11y_timer_active: false,
+                a11y_text_pending: false,
                 last_nav_input_at: None,
             });
         });
@@ -982,7 +1096,6 @@ pub fn run(initial_command: Option<String>) -> windows::core::Result<()> {
             );
         }
 
-        SetTimer(main_hwnd, TIMER_A11Y_SYNC, 40, None);
         let _ = ShowWindow(main_hwnd, SW_SHOW);
         let _ = SetFocus(viewport_hwnd);
 
@@ -1165,10 +1278,30 @@ unsafe extern "system" fn main_wnd_proc(
             return LRESULT(0);
         }
         WM_DPICHANGED => {
+            let new_dpi = ((wparam.0 & 0xFFFF) as u32).max(96);
+            let suggested = if lparam.0 != 0 {
+                Some(*(lparam.0 as *const RECT))
+            } else {
+                None
+            };
             APP.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(app) = guard.as_mut() {
+                        app.dpi = new_dpi;
                         app.apply_font_change();
+                        if !app.config.limit_screen_size {
+                            if let Some(rc) = suggested {
+                                let _ = SetWindowPos(
+                                    app.main_hwnd,
+                                    HWND::default(),
+                                    rc.left,
+                                    rc.top,
+                                    rc.right - rc.left,
+                                    rc.bottom - rc.top,
+                                    SWP_NOZORDER | SWP_NOACTIVATE,
+                                );
+                            }
+                        }
                     }
                 }
             });
@@ -1699,7 +1832,7 @@ unsafe extern "system" fn viewport_wnd_proc(
             return LRESULT(0);
         }
         WM_LBUTTONDBLCLK => {
-            // Double-click selects word cleanly
+            // Double-click selects word cleanly (handles wide CJK/Hangul characters and spacers)
             let x = (lparam.0 & 0xFFFF) as i16 as i32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
             APP.with(|cell| {
@@ -1713,15 +1846,7 @@ unsafe extern "system" fn viewport_wnd_proc(
                             let (row, col) = app.renderer.pixel_to_cell(x, y, snap.cols, snap.rows);
                             if row < snap.rows {
                                 let cells = &snap.screen_rows[row].cells;
-                                let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '-' || c == '.' || c == '/' || c == '\\';
-                                let mut c0 = col;
-                                while c0 > 0 && is_word(cells[c0 - 1].c) {
-                                    c0 -= 1;
-                                }
-                                let mut c1 = col;
-                                while c1 + 1 < snap.cols && is_word(cells[c1 + 1].c) {
-                                    c1 += 1;
-                                }
+                                let (c0, c1) = word_selection_at_col(cells, col);
                                 tab.selection = Some(CellSelection {
                                     anchor: (row, c0),
                                     end: (row, c1),
@@ -1733,6 +1858,19 @@ unsafe extern "system" fn viewport_wnd_proc(
                             }
                         }
                         app.invalidate_viewport();
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_CAPTURECHANGED => {
+            // Always clear drag-selection state if mouse capture is lost (Alt+Tab, popup, etc.)
+            APP.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(app) = guard.as_mut() {
+                        for tab in &mut app.tabs {
+                            tab.selecting = false;
+                        }
                     }
                 }
             });
@@ -1846,6 +1984,96 @@ unsafe extern "system" fn viewport_wnd_proc(
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
+fn scaled_px(px: i32, dpi: u32) -> i32 {
+    (px * dpi.max(96) as i32 + 48) / 96
+}
+
+fn create_ui_font(dpi: u32) -> HFONT {
+    let height = -((9 * dpi.max(96) as i32 + 36) / 72);
+    unsafe {
+        CreateFontW(
+            height,
+            0,
+            0,
+            0,
+            FW_NORMAL.0 as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET.0 as u32,
+            OUT_DEFAULT_PRECIS.0 as u32,
+            CLIP_DEFAULT_PRECIS.0 as u32,
+            CLEARTYPE_QUALITY.0 as u32,
+            (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
+            w!("Segoe UI"),
+        )
+    }
+}
+
+fn is_dblclick_word_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '\\')
+}
+
+/// Select the word span `(c0, c1)` (inclusive column indices) on a row, handling
+/// wide Hangul/CJK characters and `WIDE_CHAR_SPACER` continuation cells accurately.
+fn word_selection_at_col(cells: &[Cell], col: usize) -> (usize, usize) {
+    if cells.is_empty() {
+        return (0, 0);
+    }
+    let cols = cells.len();
+    let mut lead = col.min(cols - 1);
+    if cells[lead].is_wide_spacer() && lead > 0 {
+        lead -= 1;
+    }
+
+    if !is_dblclick_word_char(cells[lead].c) {
+        let end = if cells[lead].is_wide() && lead + 1 < cols {
+            lead + 1
+        } else {
+            lead
+        };
+        return (lead, end);
+    }
+
+    let mut c0 = lead;
+    while c0 > 0 {
+        let prev = if cells[c0 - 1].is_wide_spacer() && c0 >= 2 {
+            c0 - 2
+        } else {
+            c0 - 1
+        };
+        if is_dblclick_word_char(cells[prev].c) {
+            c0 = prev;
+        } else {
+            break;
+        }
+    }
+
+    let mut c1 = if cells[lead].is_wide() && lead + 1 < cols {
+        lead + 1
+    } else {
+        lead
+    };
+    while c1 + 1 < cols {
+        let next = c1 + 1;
+        if cells[next].is_wide_spacer() {
+            c1 = next;
+            continue;
+        }
+        if is_dblclick_word_char(cells[next].c) {
+            c1 = if cells[next].is_wide() && next + 1 < cols {
+                next + 1
+            } else {
+                next
+            };
+        } else {
+            break;
+        }
+    }
+
+    (c0, c1)
+}
+
 fn clamp_grid_size(
     fit_cols: u16,
     fit_rows: u16,
@@ -1863,15 +2091,20 @@ fn clamp_grid_size(
     }
 }
 
-fn outer_size_for_cells(cols: u16, rows: u16, cell_w: i32, cell_h: i32) -> (i32, i32) {
+fn outer_size_for_cells(cols: u16, rows: u16, cell_w: i32, cell_h: i32, dpi: u32) -> (i32, i32) {
+    let dpi = dpi.max(96);
     let mut rc = RECT {
         left: 0,
         top: 0,
         right: (cols as i32) * cell_w.max(1),
-        bottom: (rows as i32) * cell_h.max(1) + TAB_BAR_HEIGHT,
+        bottom: (rows as i32) * cell_h.max(1) + scaled_px(BASE_TAB_BAR_HEIGHT, dpi),
     };
     unsafe {
-        let _ = AdjustWindowRectEx(&mut rc, WS_OVERLAPPEDWINDOW, true, Default::default());
+        if AdjustWindowRectExForDpi(&mut rc, WS_OVERLAPPEDWINDOW, true, Default::default(), dpi)
+            .is_err()
+        {
+            let _ = AdjustWindowRectEx(&mut rc, WS_OVERLAPPEDWINDOW, true, Default::default());
+        }
     }
     (rc.right - rc.left, rc.bottom - rc.top)
 }
@@ -2012,6 +2245,34 @@ mod tests {
 
         // Window larger than work area clamps safely to work.left / work.top
         assert_eq!(compute_centered_origin(2200, 1200, primary), (0, 0));
+    }
+
+    #[test]
+    fn test_double_click_word_selection_handles_wide_hangul_and_spacers() {
+        use crate::terminal::{Terminal, VtProcessor};
+
+        let mut term = Terminal::new(30, 2, 100);
+        let mut proc = VtProcessor::new();
+        // "안녕 hello_세계!" ->
+        // col 0..=1 '안', col 2..=3 '녕', col 4 ' ', col 5..=10 "hello_", col 11..=12 '세', col 13..=14 '계', col 15 '!'
+        proc.advance(&mut term, "안녕 hello_세계!".as_bytes());
+        let snap = ViewportSnapshot::from_terminal(&term, 0);
+        let cells = &snap.screen_rows[0].cells;
+
+        // Clicking on spacer col 1 (right half of '안') selects entire "안녕" (cols 0..=3)
+        let (a0, a1) = word_selection_at_col(cells, 1);
+        assert_eq!((a0, a1), (0, 3));
+        assert_eq!(snap.extract_cell_selection((0, a0), (0, a1)), "안녕");
+
+        // Clicking on spacer col 14 (right half of '계') selects entire "hello_세계" (cols 5..=14)
+        let (b0, b1) = word_selection_at_col(cells, 14);
+        assert_eq!((b0, b1), (5, 14));
+        assert_eq!(snap.extract_cell_selection((0, b0), (0, b1)), "hello_세계");
+
+        // Scaled px DPI math
+        assert_eq!(scaled_px(28, 96), 28);
+        assert_eq!(scaled_px(28, 144), 42);
+        assert_eq!(scaled_px(28, 192), 56);
     }
 }
 

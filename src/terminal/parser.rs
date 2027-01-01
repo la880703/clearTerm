@@ -345,9 +345,7 @@ impl<'a> Perform for TermPerformer<'a> {
 
         if is_gt && action == 'c' {
             // Secondary DA (xterm-compatible)
-            self.term
-                .pending_responses
-                .push(b"\x1b[>0;100;0c".to_vec());
+            self.term.push_response(b"\x1b[>0;100;0c".to_vec());
             return;
         }
 
@@ -500,9 +498,7 @@ impl<'a> Perform for TermPerformer<'a> {
             'c' => {
                 // Primary DA: VT220 with ANSI color
                 if Self::param_raw(params, 0, 0) == 0 {
-                    self.term
-                        .pending_responses
-                        .push(b"\x1b[?62;22c".to_vec());
+                    self.term.push_response(b"\x1b[?62;22c".to_vec());
                 }
             }
             'd' => {
@@ -558,7 +554,7 @@ impl<'a> Perform for TermPerformer<'a> {
                 // DSR: Device Status Report
                 match Self::param_raw(params, 0, 0) {
                     5 => {
-                        self.term.pending_responses.push(b"\x1b[0n".to_vec());
+                        self.term.push_response(b"\x1b[0n".to_vec());
                     }
                     6 => {
                         let row_1 = if self.term.modes.origin_mode {
@@ -568,7 +564,7 @@ impl<'a> Perform for TermPerformer<'a> {
                         };
                         let col_1 = self.term.cursor.col + 1;
                         let reply = format!("\x1b[{};{}R", row_1, col_1);
-                        self.term.pending_responses.push(reply.into_bytes());
+                        self.term.push_response(reply.into_bytes());
                     }
                     _ => {}
                 }

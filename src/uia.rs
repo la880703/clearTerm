@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use windows::core::{implement, AsImpl, IUnknown, Interface, Result, BSTR, VARIANT};
+use windows::core::{implement, interface, AsImpl, IUnknown, IUnknown_Vtbl, Interface, Result, BSTR, VARIANT};
 use windows::Win32::Foundation::{BOOL, E_INVALIDARG, HWND, POINT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Ole::{SafeArrayCreateVector, SafeArrayPutElement};
@@ -294,7 +294,21 @@ impl ITextProvider2_Impl for TerminalUiaProvider_Impl {
     }
 }
 
-#[implement(ITextRangeProvider)]
+/// Private COM marker interface implemented only by in-process `TerminalTextRange`.
+/// Used to validate `ITextRangeProvider` arguments before `as_impl()` so foreign or
+/// marshaled proxy ranges never trigger undefined behavior.
+#[interface("a8f5c7e2-4b91-4d3e-9a21-6c8b7f1d2e04")]
+unsafe trait IClearTermTextRangeMarker: IUnknown {}
+
+fn downcast_own_range(other: &ITextRangeProvider) -> Option<&TerminalTextRange> {
+    if other.cast::<IClearTermTextRangeMarker>().is_ok() {
+        Some(unsafe { other.as_impl() })
+    } else {
+        None
+    }
+}
+
+#[implement(ITextRangeProvider, IClearTermTextRangeMarker)]
 pub struct TerminalTextRange {
     state: Arc<UiaSharedState>,
     snap: RwLock<Arc<ViewportSnapshot>>,
@@ -302,6 +316,8 @@ pub struct TerminalTextRange {
     end: RwLock<usize>,
     enter_suppressed: AtomicBool,
 }
+
+impl IClearTermTextRangeMarker_Impl for TerminalTextRange_Impl {}
 
 impl TerminalTextRange {
     fn endpoints(&self) -> (Arc<ViewportSnapshot>, usize, usize) {
@@ -566,10 +582,9 @@ impl ITextRangeProvider_Impl for TerminalTextRange_Impl {
     }
 
     fn Compare(&self, range: Option<&ITextRangeProvider>) -> Result<BOOL> {
-        let Some(other) = range else {
+        let Some(other_impl) = range.and_then(downcast_own_range) else {
             return Ok(BOOL(0));
         };
-        let other_impl: &TerminalTextRange = unsafe { other.as_impl() };
         let (_, s1, e1) = self.endpoints();
         let (_, s2, e2) = other_impl.endpoints();
         Ok(BOOL::from(s1 == s2 && e1 == e2))
@@ -581,10 +596,9 @@ impl ITextRangeProvider_Impl for TerminalTextRange_Impl {
         targetrange: Option<&ITextRangeProvider>,
         targetendpoint: TextPatternRangeEndpoint,
     ) -> Result<i32> {
-        let Some(other) = targetrange else {
+        let Some(other_impl) = targetrange.and_then(downcast_own_range) else {
             return Err(E_INVALIDARG.into());
         };
-        let other_impl: &TerminalTextRange = unsafe { other.as_impl() };
         let (_, s1, e1) = self.endpoints();
         let (_, s2, e2) = other_impl.endpoints();
         let p1 = if endpoint == TextPatternRangeEndpoint_Start {
@@ -830,10 +844,9 @@ impl ITextRangeProvider_Impl for TerminalTextRange_Impl {
         targetrange: Option<&ITextRangeProvider>,
         targetendpoint: TextPatternRangeEndpoint,
     ) -> Result<()> {
-        let Some(other) = targetrange else {
+        let Some(other_impl) = targetrange.and_then(downcast_own_range) else {
             return Err(E_INVALIDARG.into());
         };
-        let other_impl: &TerminalTextRange = unsafe { other.as_impl() };
         let (_, mut s, mut e) = self.endpoints();
         let (_, ts, te) = other_impl.endpoints();
         let target_pos = if targetendpoint == TextPatternRangeEndpoint_Start {
@@ -1113,6 +1126,122 @@ mod tests {
             let r2 = prov2.GetCaretRange(&mut active).unwrap();
             r2.ExpandToEnclosingUnit(TextUnit_Line).unwrap();
             assert_eq!(r2.GetText(-1).unwrap().to_string(), "PS C:\\Users\\Test> \r\n");
+        }
+    }
+
+    #[implement(ITextRangeProvider)]
+    struct ForeignTextRange;
+
+    impl ITextRangeProvider_Impl for ForeignTextRange_Impl {
+        fn Clone(&self) -> Result<ITextRangeProvider> {
+            Err(windows::core::Error::empty())
+        }
+        fn Compare(&self, _: Option<&ITextRangeProvider>) -> Result<BOOL> {
+            Ok(BOOL(0))
+        }
+        fn CompareEndpoints(
+            &self,
+            _: TextPatternRangeEndpoint,
+            _: Option<&ITextRangeProvider>,
+            _: TextPatternRangeEndpoint,
+        ) -> Result<i32> {
+            Err(E_INVALIDARG.into())
+        }
+        fn ExpandToEnclosingUnit(&self, _: TextUnit) -> Result<()> {
+            Ok(())
+        }
+        fn FindAttribute(&self, _: UIA_TEXTATTRIBUTE_ID, _: &VARIANT, _: BOOL) -> Result<ITextRangeProvider> {
+            Err(windows::core::Error::empty())
+        }
+        fn FindText(&self, _: &BSTR, _: BOOL, _: BOOL) -> Result<ITextRangeProvider> {
+            Err(windows::core::Error::empty())
+        }
+        fn GetAttributeValue(&self, _: UIA_TEXTATTRIBUTE_ID) -> Result<VARIANT> {
+            Ok(VARIANT::default())
+        }
+        fn GetBoundingRectangles(&self) -> Result<*mut windows::Win32::System::Com::SAFEARRAY> {
+            Err(windows::core::Error::empty())
+        }
+        fn GetEnclosingElement(&self) -> Result<IRawElementProviderSimple> {
+            Err(windows::core::Error::empty())
+        }
+        fn GetText(&self, _: i32) -> Result<BSTR> {
+            Ok(BSTR::new())
+        }
+        fn Move(&self, _: TextUnit, _: i32) -> Result<i32> {
+            Ok(0)
+        }
+        fn MoveEndpointByUnit(&self, _: TextPatternRangeEndpoint, _: TextUnit, _: i32) -> Result<i32> {
+            Ok(0)
+        }
+        fn MoveEndpointByRange(
+            &self,
+            _: TextPatternRangeEndpoint,
+            _: Option<&ITextRangeProvider>,
+            _: TextPatternRangeEndpoint,
+        ) -> Result<()> {
+            Err(E_INVALIDARG.into())
+        }
+        fn Select(&self) -> Result<()> {
+            Ok(())
+        }
+        fn AddToSelection(&self) -> Result<()> {
+            Ok(())
+        }
+        fn RemoveFromSelection(&self) -> Result<()> {
+            Ok(())
+        }
+        fn ScrollIntoView(&self, _: BOOL) -> Result<()> {
+            Ok(())
+        }
+        fn GetChildren(&self) -> Result<*mut windows::Win32::System::Com::SAFEARRAY> {
+            Err(windows::core::Error::empty())
+        }
+    }
+
+    #[test]
+    fn test_uia_range_rejects_foreign_com_range_safely() {
+        let state = UiaSharedState::new(HWND::default(), 10, 20);
+        let mut term = Terminal::new(20, 3, 100);
+        let mut proc = VtProcessor::new();
+        proc.advance(&mut term, b"Hello World");
+        state.update_snapshot(Arc::new(ViewportSnapshot::from_terminal(&term, 0)), None);
+
+        let prov: ITextProvider = TerminalUiaProvider::new(Arc::clone(&state)).into();
+        let own_range = unsafe { prov.DocumentRange().unwrap() };
+        let own_clone = unsafe { own_range.Clone().unwrap() };
+        let foreign: ITextRangeProvider = ForeignTextRange.into();
+
+        unsafe {
+            assert!(own_range.Compare(&own_clone).unwrap().as_bool());
+            assert_eq!(
+                own_range
+                    .CompareEndpoints(
+                        TextPatternRangeEndpoint_Start,
+                        &own_clone,
+                        TextPatternRangeEndpoint_Start
+                    )
+                    .unwrap(),
+                0
+            );
+            // Foreign range must return FALSE on Compare and E_INVALIDARG on endpoint ops (no UB)
+            assert!(!own_range.Compare(&foreign).unwrap().as_bool());
+            let cmp_err = own_range
+                .CompareEndpoints(
+                    TextPatternRangeEndpoint_Start,
+                    &foreign,
+                    TextPatternRangeEndpoint_Start,
+                )
+                .unwrap_err();
+            assert_eq!(cmp_err.code(), E_INVALIDARG);
+            let mv_err = own_range
+                .MoveEndpointByRange(
+                    TextPatternRangeEndpoint_Start,
+                    &foreign,
+                    TextPatternRangeEndpoint_Start,
+                )
+                .unwrap_err();
+            assert_eq!(mv_err.code(), E_INVALIDARG);
         }
     }
 }

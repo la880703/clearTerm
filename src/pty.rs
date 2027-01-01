@@ -14,6 +14,11 @@ use windows::Win32::Storage::FileSystem::{ReadFile, WriteFile};
 use windows::Win32::System::Console::{
     ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole, COORD, HPCON,
 };
+use windows::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+};
 use windows::Win32::System::Pipes::{CreatePipe, PeekNamedPipe};
 use windows::Win32::System::Threading::{
     CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess,
@@ -98,10 +103,33 @@ struct SendHwnd(HWND);
 unsafe impl Send for SendHwnd {}
 unsafe impl Sync for SendHwnd {}
 
+/// Create an anonymous Win32 Job Object configured with `KILL_ON_JOB_CLOSE` so closing a tab
+/// or terminating ClearTerm reliably terminates the entire child process tree (no orphan grandchildren).
+fn create_kill_on_close_job() -> Option<SendHandle> {
+    unsafe {
+        let job = CreateJobObjectW(None, PCWSTR::null()).ok()?;
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+        .is_err()
+        {
+            let _ = CloseHandle(job);
+            return None;
+        }
+        Some(SendHandle(job))
+    }
+}
+
 pub struct PtySession {
     hpcon: Arc<Mutex<SendHpcon>>,
     write_pipe: Arc<Mutex<SendHandle>>,
     process_handle: Mutex<SendHandle>,
+    job_handle: Mutex<Option<SendHandle>>,
     term: Arc<Mutex<Terminal>>,
     snapshot: Arc<RwLock<Arc<ViewportSnapshot>>>,
     scroll_offset: Arc<AtomicUsize>,
@@ -253,6 +281,17 @@ impl PtySession {
             let _ = CloseHandle(pi.hThread);
         }
 
+        // Attach child process to a KILL_ON_JOB_CLOSE Job Object so the entire process tree
+        // (e.g., ssh/cmd/node/python grandchildren) is cleanly terminated when the tab closes.
+        let job_handle = create_kill_on_close_job().and_then(|job| {
+            let assigned = unsafe { AssignProcessToJobObject(job.0, pi.hProcess).is_ok() };
+            if assigned {
+                Some(job)
+            } else {
+                None
+            }
+        });
+
         let term = Terminal::new(cols as usize, rows as usize, scrollback_lines);
         let initial_snap = Arc::new(ViewportSnapshot::from_terminal(&term, 0));
 
@@ -296,7 +335,7 @@ impl PtySession {
                         let _ = WaitForSingleObject(w_handle.0, INFINITE);
                         let mut code: u32 = 0;
                         if GetExitCodeProcess(w_handle.0, &mut code).is_ok() {
-                            *w_exit_code.lock().unwrap() = Some(code);
+                            *w_exit_code.lock().unwrap_or_else(|e| e.into_inner()) = Some(code);
                         }
                     }
                     // Give ConPTY a brief moment to flush final output bytes before closing pseudoconsole
@@ -348,6 +387,7 @@ impl PtySession {
             hpcon: hpcon_arc,
             write_pipe,
             process_handle: Mutex::new(SendHandle(pi.hProcess)),
+            job_handle: Mutex::new(job_handle),
             term: term_arc,
             snapshot: snapshot_arc,
             scroll_offset,
@@ -362,7 +402,10 @@ impl PtySession {
 
     /// Non-blocking snapshot access for UI paint and UIA COM queries (nanoseconds!)
     pub fn snapshot(&self) -> Arc<ViewportSnapshot> {
-        self.snapshot.read().unwrap().clone()
+        self.snapshot
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn clear_notify_flag(&self) {
@@ -378,18 +421,28 @@ impl PtySession {
     }
 
     pub fn exit_code(&self) -> Option<u32> {
-        *self.exit_code.lock().unwrap()
+        *self.exit_code.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Inject a local status message directly into the terminal screen (e.g. exit banner when kept open).
     pub fn append_local_message(&self, text: &str) {
-        if let Ok(mut t) = self.term.lock() {
-            let mut proc = VtProcessor::new();
-            proc.advance(&mut t, text.as_bytes());
-            self.scroll_offset.store(0, Ordering::Release);
-            let snap = Arc::new(ViewportSnapshot::from_terminal(&t, 0));
-            *self.snapshot.write().unwrap() = snap;
-        }
+        let mut t = self.term.lock().unwrap_or_else(|e| e.into_inner());
+        let mut proc = VtProcessor::new();
+        proc.advance(&mut t, text.as_bytes());
+        self.scroll_offset.store(0, Ordering::Release);
+        let snap = Arc::new(ViewportSnapshot::from_terminal(&t, 0));
+        *self.snapshot.write().unwrap_or_else(|e| e.into_inner()) = snap;
+    }
+
+    /// Dynamically update maximum scrollback lines on a running tab and trim excess history.
+    pub fn set_max_scrollback(&self, max_scrollback: usize) {
+        let mut t = self.term.lock().unwrap_or_else(|e| e.into_inner());
+        t.set_max_scrollback(max_scrollback);
+        let cur_off = self.scroll_offset.load(Ordering::Acquire);
+        let clamped_off = cur_off.min(t.scrollback_len());
+        self.scroll_offset.store(clamped_off, Ordering::Release);
+        let snap = Arc::new(ViewportSnapshot::from_terminal(&t, clamped_off));
+        *self.snapshot.write().unwrap_or_else(|e| e.into_inner()) = snap;
     }
 
     /// Write raw bytes to ConPTY input pipe (never blocked by PTY output parsing!)
@@ -501,6 +554,10 @@ impl PtySession {
 
     pub fn shutdown(&mut self) {
         self.exited.store(true, Ordering::Release);
+        // Closing the KILL_ON_JOB_CLOSE job object terminates the entire child process tree
+        if let Ok(mut job) = self.job_handle.lock() {
+            job.take();
+        }
         if let Ok(proc_h) = self.process_handle.lock() {
             if !proc_h.0.is_invalid() && proc_h.0 .0 != std::ptr::null_mut() {
                 unsafe {
@@ -572,7 +629,7 @@ fn pty_reader_loop(
 
         // Parse chunk under short lock; collect any DSR/DA responses
         let (responses, in_sync_output) = {
-            let mut t = term.lock().unwrap();
+            let mut t = term.lock().unwrap_or_else(|e| e.into_inner());
             let prev_scroll = t.total_scroll_count;
             processor.advance(&mut t, &buf[..n]);
             let scrolled = t.total_scroll_count.saturating_sub(prev_scroll) as usize;
@@ -619,11 +676,11 @@ fn pty_reader_loop(
 
         if should_publish {
             let new_snap = {
-                let t = term.lock().unwrap();
+                let t = term.lock().unwrap_or_else(|e| e.into_inner());
                 let off = scroll_offset.load(Ordering::Acquire);
                 Arc::new(ViewportSnapshot::from_terminal(&t, off))
             };
-            *snapshot.write().unwrap() = new_snap;
+            *snapshot.write().unwrap_or_else(|e| e.into_inner()) = new_snap;
             last_publish = now;
 
             // Coalesce WM_APP_PTY_UPDATE messages so we never flood the Win32 message queue!
@@ -643,13 +700,13 @@ fn pty_reader_loop(
 
     // Final publish before signaling exit
     {
-        let t = term.lock().unwrap();
+        let t = term.lock().unwrap_or_else(|e| e.into_inner());
         let off = scroll_offset.load(Ordering::Acquire);
         let new_snap = Arc::new(ViewportSnapshot::from_terminal(&t, off));
-        *snapshot.write().unwrap() = new_snap;
+        *snapshot.write().unwrap_or_else(|e| e.into_inner()) = new_snap;
     }
-    exited.store(true, Ordering::Release);
-    if notify_hwnd.0 .0 != std::ptr::null_mut() {
+    let already_shutdown = exited.swap(true, Ordering::AcqRel);
+    if !already_shutdown && notify_hwnd.0 .0 != std::ptr::null_mut() {
         unsafe {
             let _ = PostMessageW(
                 notify_hwnd.0,

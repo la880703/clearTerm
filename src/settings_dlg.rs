@@ -3,10 +3,13 @@ use std::sync::Once;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, GetStockObject, MonitorFromWindow, COLOR_BTNFACE, DEFAULT_GUI_FONT, HBRUSH,
-    MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    CreateFontW, DeleteObject, GetMonitorInfoW, GetStockObject, MonitorFromWindow,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_BTNFACE, DEFAULT_CHARSET, DEFAULT_GUI_FONT,
+    DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, HBRUSH, HFONT, HGDIOBJ, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetDlgItem, GetMessageW,
@@ -111,11 +114,14 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
         });
 
         let s = i18n::tr();
+        let dpi = GetDpiForWindow(parent).max(96);
+        let sc = |px: i32| -> i32 { (px * dpi as i32 + 48) / 96 };
+
         let dlg_title = to_wide(s.dlg_title);
-        let dlg_w = 510;
-        let dlg_h = 560;
-        let mut dlg_x = 200;
-        let mut dlg_y = 100;
+        let dlg_w = sc(510);
+        let dlg_h = sc(560);
+        let mut dlg_x = sc(200);
+        let mut dlg_y = sc(100);
         let hmon = MonitorFromWindow(parent, MONITOR_DEFAULTTONEAREST);
         let mut mi = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -145,17 +151,39 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
         let state_ptr = &mut *state as *mut DialogState;
         SetWindowLongPtrW(dlg, GWLP_USERDATA, state_ptr as isize);
 
-        let gui_font = GetStockObject(DEFAULT_GUI_FONT);
+        // Create a crisp DPI-scaled Segoe UI font for the settings dialog (freed on close)
+        let font_height = -((9 * dpi as i32 + 36) / 72);
+        let created_font: HFONT = CreateFontW(
+            font_height,
+            0,
+            0,
+            0,
+            FW_NORMAL.0 as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET.0 as u32,
+            OUT_DEFAULT_PRECIS.0 as u32,
+            CLIP_DEFAULT_PRECIS.0 as u32,
+            CLEARTYPE_QUALITY.0 as u32,
+            (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
+            w!("Segoe UI"),
+        );
+        let gui_font = if !created_font.is_invalid() && created_font.0 != std::ptr::null_mut() {
+            HGDIOBJ(created_font.0)
+        } else {
+            GetStockObject(DEFAULT_GUI_FONT)
+        };
         let apply_font = |ctrl: HWND| {
             SendMessageW(ctrl, WM_SETFONT, WPARAM(gui_font.0 as usize), LPARAM(1));
         };
 
-        let mut y = 16;
-        let label_x = 16;
-        let label_w = 155;
-        let ctrl_x = 180;
-        let ctrl_w = 290;
-        let row_h = 30;
+        let mut y = sc(16);
+        let label_x = sc(16);
+        let label_w = sc(155);
+        let ctrl_x = sc(180);
+        let ctrl_w = sc(290);
+        let row_h = sc(30);
 
         let add_label = |text: &str, y_pos: i32| {
             let wtext = to_wide(text);
@@ -165,9 +193,9 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
                 PCWSTR(wtext.as_ptr()),
                 WS_CHILD | WS_VISIBLE,
                 label_x,
-                y_pos + 3,
+                y_pos + sc(3),
                 label_w,
-                20,
+                sc(20),
                 dlg,
                 HMENU::default(),
                 hinst,
@@ -191,7 +219,7 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
                 ctrl_x,
                 y_pos,
                 ctrl_w,
-                24,
+                sc(24),
                 dlg,
                 HMENU(id as isize as *mut _),
                 hinst,
@@ -214,7 +242,7 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
                 ctrl_x,
                 y_pos,
                 ctrl_w,
-                160,
+                sc(160),
                 dlg,
                 HMENU(id as isize as *mut _),
                 hinst,
@@ -241,8 +269,8 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
                     | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
                 label_x,
                 y_pos,
-                450,
-                22,
+                sc(450),
+                sc(22),
                 dlg,
                 HMENU(id as isize as *mut _),
                 hinst,
@@ -289,7 +317,7 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
             theme_idx,
             y,
         );
-        y += row_h + 4;
+        y += row_h + sc(4);
 
         // 5. Accessibility mode
         add_label(s.dlg_a11y_mode, y);
@@ -306,7 +334,7 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
             a11y_idx,
             y,
         );
-        y += row_h + 4;
+        y += row_h + sc(4);
 
         // 6. Bell mode
         add_label(s.dlg_bell_mode, y);
@@ -322,7 +350,7 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
             bell_idx,
             y,
         );
-        y += row_h + 4;
+        y += row_h + sc(4);
 
         // 7. On shell exit behavior
         add_label(s.dlg_close_on_exit, y);
@@ -341,7 +369,7 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
             exit_idx,
             y,
         );
-        y += row_h + 4;
+        y += row_h + sc(4);
 
         // 8. Language
         add_label(s.dlg_language, y);
@@ -356,12 +384,12 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
             lang_idx,
             y,
         );
-        y += row_h + 4;
+        y += row_h + sc(4);
 
         // 9. Scrollback
         add_label(s.dlg_scrollback, y);
         add_edit(IDC_SCROLLBACK, &current.scrollback_lines.to_string(), y, true);
-        y += row_h + 4;
+        y += row_h + sc(4);
 
         // 10. Screen size limit & Columns (C) / Lines (L)
         add_checkbox(
@@ -370,7 +398,7 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
             current.limit_screen_size,
             y,
         );
-        y += 26;
+        y += sc(26);
 
         // Inline Columns (C) & Lines (L) inputs with accessible labels
         let cols_lbl = to_wide(s.dlg_screen_cols);
@@ -379,10 +407,10 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
             w!("STATIC"),
             PCWSTR(cols_lbl.as_ptr()),
             WS_CHILD | WS_VISIBLE,
-            label_x + 12,
-            y + 3,
-            105,
-            20,
+            label_x + sc(12),
+            y + sc(3),
+            sc(105),
+            sc(20),
             dlg,
             HMENU::default(),
             hinst,
@@ -400,10 +428,10 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
                 | WS_BORDER
                 | WS_TABSTOP
                 | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE((ES_AUTOHSCROLL | ES_NUMBER) as u32),
-            label_x + 122,
+            label_x + sc(122),
             y,
-            75,
-            24,
+            sc(75),
+            sc(24),
             dlg,
             HMENU(IDC_SCREEN_COLS as isize as *mut _),
             hinst,
@@ -418,10 +446,10 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
             w!("STATIC"),
             PCWSTR(rows_lbl.as_ptr()),
             WS_CHILD | WS_VISIBLE,
-            label_x + 225,
-            y + 3,
-            105,
-            20,
+            label_x + sc(225),
+            y + sc(3),
+            sc(105),
+            sc(20),
             dlg,
             HMENU::default(),
             hinst,
@@ -439,10 +467,10 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
                 | WS_BORDER
                 | WS_TABSTOP
                 | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE((ES_AUTOHSCROLL | ES_NUMBER) as u32),
-            label_x + 335,
+            label_x + sc(335),
             y,
-            75,
-            24,
+            sc(75),
+            sc(24),
             dlg,
             HMENU(IDC_SCREEN_ROWS as isize as *mut _),
             hinst,
@@ -450,7 +478,7 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
         ) {
             apply_font(h);
         }
-        y += row_h + 2;
+        y += row_h + sc(2);
 
         // 11. Center window on screen & remaining checkboxes
         add_checkbox(
@@ -459,21 +487,21 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
             current.center_on_screen,
             y,
         );
-        y += 26;
+        y += sc(26);
         add_checkbox(
             IDC_RIGHT_CLICK_PASTE,
             s.dlg_right_click_paste,
             current.right_click_paste,
             y,
         );
-        y += 26;
+        y += sc(26);
         add_checkbox(
             IDC_COPY_ON_SELECT,
             s.dlg_copy_on_select,
             current.copy_on_select,
             y,
         );
-        y += 38;
+        y += sc(38);
 
         // OK / Cancel buttons
         let ok_w = to_wide(s.dlg_ok);
@@ -486,10 +514,10 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
                 | WS_TABSTOP
                 | WS_GROUP
                 | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
-            275,
+            sc(275),
             y,
-            95,
-            28,
+            sc(95),
+            sc(28),
             dlg,
             HMENU(IDOK.0 as isize as *mut _),
             hinst,
@@ -507,10 +535,10 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
                 | WS_VISIBLE
                 | WS_TABSTOP
                 | windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(BS_PUSHBUTTON as u32),
-            380,
+            sc(380),
             y,
-            95,
-            28,
+            sc(95),
+            sc(28),
             dlg,
             HMENU(IDCANCEL.0 as isize as *mut _),
             hinst,
@@ -534,6 +562,9 @@ pub fn show_settings_dialog(parent: HWND, current: &AppConfig) -> Option<AppConf
 
         let _ = EnableWindow(parent, true);
         let _ = DestroyWindow(dlg);
+        if !created_font.is_invalid() && created_font.0 != std::ptr::null_mut() {
+            let _ = DeleteObject(HGDIOBJ(created_font.0));
+        }
         let _ = SetFocus(parent);
 
         if state.accepted {

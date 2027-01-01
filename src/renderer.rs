@@ -1,11 +1,12 @@
+use std::cell::RefCell;
+
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
-    CreateFontW, CreateSolidBrush, DeleteObject, ExtTextOutW, FillRect, FrameRect, GetDC,
-    GetTextExtentPoint32W, GetTextMetricsW, ReleaseDC, SelectObject, SetBkColor, SetBkMode,
-    SetTextColor, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_CHARSET, ETO_CLIPPED,
-    ETO_OPAQUE, FIXED_PITCH, FF_MODERN, FW_BOLD, FW_NORMAL, HBRUSH, HDC, HFONT, HGDIOBJ, OPAQUE,
-    OUT_DEFAULT_PRECIS, TEXTMETRICW,
+    CreateFontW, DeleteObject, ExtTextOutW, GetDC, GetTextExtentPoint32W, GetTextMetricsW,
+    ReleaseDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, CLIP_DEFAULT_PRECIS,
+    CLEARTYPE_QUALITY, DEFAULT_CHARSET, ETO_CLIPPED, ETO_OPAQUE, FIXED_PITCH, FF_MODERN, FW_BOLD,
+    FW_NORMAL, HDC, HFONT, HGDIOBJ, OPAQUE, OUT_DEFAULT_PRECIS, TEXTMETRICW,
 };
 
 use crate::config::ColorThemeId;
@@ -55,6 +56,28 @@ pub struct GdiRenderer {
     pub font_family: String,
     pub font_size: i32,
     pub dpi: u32,
+    utf16_run: RefCell<Vec<u16>>,
+    dx_run: RefCell<Vec<i32>>,
+}
+
+/// Zero-handle solid rectangle fill via `ExtTextOutW(ETO_OPAQUE)` with 0 glyphs.
+/// Avoids creating/destroying GDI `HBRUSH` objects on every row/frame.
+#[inline]
+unsafe fn fill_solid_rect(hdc: HDC, rect: &RECT, rgb: Rgb) {
+    if rect.right <= rect.left || rect.bottom <= rect.top {
+        return;
+    }
+    SetBkColor(hdc, COLORREF(rgb.to_colorref()));
+    let _ = ExtTextOutW(
+        hdc,
+        0,
+        0,
+        ETO_OPAQUE,
+        Some(rect),
+        PCWSTR::null(),
+        0,
+        None,
+    );
 }
 
 impl GdiRenderer {
@@ -71,6 +94,8 @@ impl GdiRenderer {
             font_family: font_family.to_string(),
             font_size,
             dpi: dpi.max(96),
+            utf16_run: RefCell::new(Vec::with_capacity(256)),
+            dx_run: RefCell::new(Vec::with_capacity(256)),
         };
         r.rebuild_fonts(hwnd);
         r
@@ -203,8 +228,8 @@ impl GdiRenderer {
             let last_row = ((paint_rect.bottom.max(0) + cell_h - 1) / cell_h) as usize;
             let end_row = last_row.min(snap.rows);
 
-            let mut utf16_run: Vec<u16> = Vec::with_capacity(snap.cols * 2);
-            let mut dx_run: Vec<i32> = Vec::with_capacity(snap.cols * 2);
+            let mut utf16_run = self.utf16_run.borrow_mut();
+            let mut dx_run = self.dx_run.borrow_mut();
 
             for r in first_row..end_row {
                 let row = &snap.screen_rows[r];
@@ -326,30 +351,26 @@ impl GdiRenderer {
                         Some(dx_run.as_ptr()),
                     );
 
-                    // Draw underline / strikethrough lines cleanly
-                    if underline || strike {
-                        let line_brush = CreateSolidBrush(COLORREF(fg_rgb.to_colorref()));
-                        if underline {
-                            let u_y = (y + self.ascent + 1).min(y + cell_h - 1);
-                            let u_rect = RECT {
-                                left: run_rect.left,
-                                top: u_y,
-                                right: run_rect.right,
-                                bottom: u_y + 1,
-                            };
-                            FillRect(hdc, &u_rect, line_brush);
-                        }
-                        if strike {
-                            let s_y = y + cell_h / 2;
-                            let s_rect = RECT {
-                                left: run_rect.left,
-                                top: s_y,
-                                right: run_rect.right,
-                                bottom: s_y + 1,
-                            };
-                            FillRect(hdc, &s_rect, line_brush);
-                        }
-                        let _ = DeleteObject(HGDIOBJ(line_brush.0));
+                    // Draw underline / strikethrough lines cleanly (zero GDI brush allocations)
+                    if underline {
+                        let u_y = (y + self.ascent + 1).min(y + cell_h - 1);
+                        let u_rect = RECT {
+                            left: run_rect.left,
+                            top: u_y,
+                            right: run_rect.right,
+                            bottom: u_y + 1,
+                        };
+                        fill_solid_rect(hdc, &u_rect, fg_rgb);
+                    }
+                    if strike {
+                        let s_y = y + cell_h / 2;
+                        let s_rect = RECT {
+                            left: run_rect.left,
+                            top: s_y,
+                            right: run_rect.right,
+                            bottom: s_y + 1,
+                        };
+                        fill_solid_rect(hdc, &s_rect, fg_rgb);
                     }
                 }
 
@@ -362,9 +383,7 @@ impl GdiRenderer {
                         right: client_rect.right,
                         bottom: y + cell_h,
                     };
-                    let bg_brush = CreateSolidBrush(COLORREF(default_bg.to_colorref()));
-                    FillRect(hdc, &margin, bg_brush);
-                    let _ = DeleteObject(HGDIOBJ(bg_brush.0));
+                    fill_solid_rect(hdc, &margin, default_bg);
                 }
             }
 
@@ -377,12 +396,10 @@ impl GdiRenderer {
                     right: client_rect.right,
                     bottom: client_rect.bottom,
                 };
-                let bg_brush = CreateSolidBrush(COLORREF(default_bg.to_colorref()));
-                FillRect(hdc, &bottom_rect, bg_brush);
-                let _ = DeleteObject(HGDIOBJ(bg_brush.0));
+                fill_solid_rect(hdc, &bottom_rect, default_bg);
             }
 
-            // Draw non-block cursor overlays (Underline / Bar / unfocused outline)
+            // Draw non-block cursor overlays (Underline / Bar / unfocused outline) without GDI brush churn
             if snap.cursor_in_viewport && snap.cursor.visible && snap.cursor.row < snap.rows {
                 let cx = (snap.cursor.col as i32) * cell_w;
                 let cy = (snap.cursor.row as i32) * cell_h;
@@ -393,16 +410,13 @@ impl GdiRenderer {
                 } else {
                     cell_w
                 };
-                let cursor_brush: HBRUSH =
-                    CreateSolidBrush(COLORREF(self.palette.cursor_bg.to_colorref()));
+                let cursor_rgb = self.palette.cursor_bg;
                 if !has_focus {
-                    let rc = RECT {
-                        left: cx,
-                        top: cy,
-                        right: cx + c_width,
-                        bottom: cy + cell_h,
-                    };
-                    FrameRect(hdc, &rc, cursor_brush);
+                    // 1px hollow rectangle outline
+                    fill_solid_rect(hdc, &RECT { left: cx, top: cy, right: cx + c_width, bottom: cy + 1 }, cursor_rgb);
+                    fill_solid_rect(hdc, &RECT { left: cx, top: cy + cell_h - 1, right: cx + c_width, bottom: cy + cell_h }, cursor_rgb);
+                    fill_solid_rect(hdc, &RECT { left: cx, top: cy, right: cx + 1, bottom: cy + cell_h }, cursor_rgb);
+                    fill_solid_rect(hdc, &RECT { left: cx + c_width - 1, top: cy, right: cx + c_width, bottom: cy + cell_h }, cursor_rgb);
                 } else {
                     match snap.cursor.shape {
                         CursorShape::Block => {} // Already inverted in cell paint
@@ -413,7 +427,7 @@ impl GdiRenderer {
                                 right: cx + c_width,
                                 bottom: cy + cell_h,
                             };
-                            FillRect(hdc, &rc, cursor_brush);
+                            fill_solid_rect(hdc, &rc, cursor_rgb);
                         }
                         CursorShape::Bar => {
                             let rc = RECT {
@@ -422,11 +436,10 @@ impl GdiRenderer {
                                 right: cx + 2,
                                 bottom: cy + cell_h,
                             };
-                            FillRect(hdc, &rc, cursor_brush);
+                            fill_solid_rect(hdc, &rc, cursor_rgb);
                         }
                     }
                 }
-                let _ = DeleteObject(HGDIOBJ(cursor_brush.0));
             }
 
             SelectObject(hdc, old_font);

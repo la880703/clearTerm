@@ -272,6 +272,7 @@ impl ViewportSnapshot {
         out
     }
 
+    #[cfg(test)]
     pub fn current_line_text(&self) -> String {
         if self.cursor.row < self.row_strings.len() {
             self.row_strings[self.cursor.row].clone()
@@ -281,6 +282,7 @@ impl ViewportSnapshot {
     }
 
     /// Extract the last `max_lines` non-empty lines (useful after a burst finishes).
+    #[cfg(test)]
     pub fn tail_non_empty_lines(&self, max_lines: usize) -> String {
         let mut picked = Vec::new();
         for line in self.row_strings.iter().rev() {
@@ -297,6 +299,46 @@ impl ViewportSnapshot {
     }
 }
 
+/// Zero-allocation O(viewport) change summary used by UIA event coalescing and burst detection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeSummary {
+    pub cursor_moved: bool,
+    pub text_changed: bool,
+    pub scrolled_lines: u64,
+}
+
+pub fn compute_change_summary(prev: &ViewportSnapshot, curr: &ViewportSnapshot) -> ChangeSummary {
+    if prev.generation == curr.generation {
+        return ChangeSummary {
+            cursor_moved: false,
+            text_changed: false,
+            scrolled_lines: 0,
+        };
+    }
+
+    let cursor_moved = prev.cursor.row != curr.cursor.row
+        || prev.cursor.col != curr.cursor.col
+        || prev.caret_utf16 != curr.caret_utf16;
+
+    let text_changed = prev.row_strings != curr.row_strings
+        || prev.total_scroll_count != curr.total_scroll_count
+        || prev.is_alt_screen != curr.is_alt_screen;
+
+    let scrolled_lines = if prev.is_alt_screen == curr.is_alt_screen {
+        curr.total_scroll_count
+            .saturating_sub(prev.total_scroll_count)
+    } else {
+        0
+    };
+
+    ChangeSummary {
+        cursor_moved,
+        text_changed,
+        scrolled_lines,
+    }
+}
+
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpeechDelta {
     /// Text to speak (empty if nothing worth announcing)
@@ -310,6 +352,7 @@ pub struct SpeechDelta {
 }
 
 /// Compute a fast, O(viewport) semantic delta between two snapshots for screen reader speech.
+#[cfg(test)]
 pub fn compute_speech_delta(
     prev: &ViewportSnapshot,
     curr: &ViewportSnapshot,
@@ -466,6 +509,7 @@ pub fn compute_speech_delta(
     }
 }
 
+#[cfg(test)]
 fn truncate_speech(s: String, max_chars: usize) -> String {
     if s.chars().count() <= max_chars {
         return s;

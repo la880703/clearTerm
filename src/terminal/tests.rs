@@ -243,3 +243,25 @@ fn test_osc_window_titles_semicolon_st_and_title_stack() {
     assert_eq!(snap.title, "user@prod: /var/log; tail");
 }
 
+#[test]
+fn test_pending_responses_capped_and_live_scrollback_trim() {
+    use super::grid::MAX_PENDING_RESPONSES;
+
+    let mut term = Terminal::new(20, 3, 100);
+    let mut proc = VtProcessor::new();
+
+    // Flood DSR (CSI 6 n) 200 times -> queue must stay capped at MAX_PENDING_RESPONSES
+    let flood = "\x1b[6n".repeat(200);
+    feed(&mut term, &mut proc, &flood);
+    let resps = term.take_responses();
+    assert_eq!(resps.len(), MAX_PENDING_RESPONSES);
+
+    // Push 30 lines into scrollback, then shrink max_scrollback live to 10
+    for i in 0..35 {
+        feed(&mut term, &mut proc, &format!("row-{:02}\r\n", i));
+    }
+    assert!(term.scrollback_len() >= 30);
+    term.set_max_scrollback(10);
+    assert_eq!(term.scrollback_len(), 10);
+}
+

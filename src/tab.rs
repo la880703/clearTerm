@@ -78,6 +78,11 @@ impl BurstController {
         false
     }
 
+    /// Returns true while burst suppression or settle-wait is still in progress.
+    pub fn is_active(&self) -> bool {
+        self.in_burst || self.pending_burst_settle
+    }
+
     /// Called on user keypress (e.g. Ctrl+C, typing) to immediately cancel stale burst state.
     pub fn on_user_input(&mut self) {
         self.in_burst = false;
